@@ -38,6 +38,9 @@ export interface Soldier {
   alive: boolean;
   routed: boolean;
   attackTimer: number;
+  attackPulse: number;
+  hitPulse: number;
+  hitAngle: number;
   deathTime: number;
   kills: number;
 }
@@ -66,6 +69,7 @@ export interface Regiment {
   casualties: number;
   speedNow: number;
   statMultiplier: number;
+  routeLane: number;
 }
 
 export interface Projectile {
@@ -124,6 +128,15 @@ function distance(a: Point, b: Point) {
 
 function angleTo(a: Point, b: Point) {
   return Math.atan2(b.y - a.y, b.x - a.x);
+}
+
+export const ROTATION_HANDLE_DISTANCE = 75;
+
+export function rotationHandlePosition(regiment: Pick<Regiment, "x" | "y" | "facing">) {
+  return {
+    x: regiment.x + Math.cos(regiment.facing) * ROTATION_HANDLE_DISTANCE,
+    y: regiment.y + Math.sin(regiment.facing) * ROTATION_HANDLE_DISTANCE,
+  };
 }
 
 function normalizeAngle(angle: number) {
@@ -274,8 +287,7 @@ let projectileSequence = 1;
 
 function formationColumns(type: UnitKey, size: number) {
   if (type === "cavalry") return Math.min(5, size);
-  if (type === "archer") return Math.min(7, size);
-  return Math.min(6, size);
+  return Math.min(8, size);
 }
 
 function slotPosition(
@@ -283,7 +295,7 @@ function slotPosition(
   index: number,
 ) {
   const definition = UNITS[regiment.type];
-  const spacing = definition.collisionRadius * 2 + (regiment.type === "cavalry" ? 10 : 6);
+  const spacing = definition.collisionRadius * 2 + (regiment.type === "cavalry" ? 4 : 2);
   const column = index % regiment.columns;
   const row = Math.floor(index / regiment.columns);
   const lateral = (column - (regiment.columns - 1) / 2) * spacing;
@@ -298,6 +310,102 @@ function slotPosition(
   };
 }
 
+function boundsForSlots(slots: Point[], radius: number) {
+  const xs = slots.map((point) => point.x);
+  const ys = slots.map((point) => point.y);
+  return {
+    x: Math.min(...xs) - radius,
+    y: Math.min(...ys) - radius,
+    width: Math.max(...xs) - Math.min(...xs) + radius * 2,
+    height: Math.max(...ys) - Math.min(...ys) + radius * 2,
+  };
+}
+
+function boundsOverlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) {
+  return !(
+    a.x + a.width <= b.x ||
+    a.x >= b.x + b.width ||
+    a.y + a.height <= b.y ||
+    a.y >= b.y + b.height
+  );
+}
+
+function routeLaneFor(regiment: Regiment) {
+  const lanes =
+    regiment.type === "cavalry" ? [305, 1295] : [305, 790, 1295];
+  return lanes.reduce((best, lane) =>
+    Math.abs(lane - regiment.x) < Math.abs(best - regiment.x) ? lane : best,
+  );
+}
+
+function arrangeDeployment(
+  regiments: Regiment[],
+  map: MapDefinition,
+  deployment: { x: number; y: number; width: number; height: number },
+  team: Team,
+) {
+  const placed: Array<{ x: number; y: number; width: number; height: number }> = [];
+  const xCandidates = Array.from(
+    { length: Math.floor(deployment.width / 10) + 1 },
+    (_, index) => deployment.x + index * 10,
+  );
+  const yCandidates = Array.from(
+    { length: Math.floor(deployment.height / 8) + 1 },
+    (_, index) =>
+      team === "player"
+        ? deployment.y + index * 8
+        : deployment.y + deployment.height - index * 8,
+  );
+
+  for (const regiment of regiments) {
+    const radius = UNITS[regiment.type].collisionRadius;
+    let found:
+      | {
+          x: number;
+          y: number;
+          slots: Point[];
+          bounds: { x: number; y: number; width: number; height: number };
+        }
+      | undefined;
+
+    for (const y of yCandidates) {
+      for (const x of xCandidates) {
+        const anchor = { ...regiment, x, y };
+        const slots = regiment.soldiers.map((_, index) =>
+          slotPosition(anchor, index),
+        );
+        if (
+          !slots.every(
+            (point) =>
+              pointInRect(point, deployment) &&
+              isPointWalkable(map, point, radius),
+          )
+        ) {
+          continue;
+        }
+        const bounds = boundsForSlots(slots, radius + 2);
+        if (placed.some((other) => boundsOverlap(bounds, other))) continue;
+        found = { x, y, slots, bounds };
+        break;
+      }
+      if (found) break;
+    }
+
+    if (!found) continue;
+    regiment.x = found.x;
+    regiment.y = found.y;
+    regiment.soldiers.forEach((soldier, index) => {
+      soldier.x = found!.slots[index].x;
+      soldier.y = found!.slots[index].y;
+    });
+    regiment.routeLane = routeLaneFor(regiment);
+    placed.push(found.bounds);
+  }
+}
+
 function createRegiments(
   army: ArmyItem[],
   team: Team,
@@ -309,7 +417,7 @@ function createRegiments(
   const facing = team === "player" ? -Math.PI / 2 : Math.PI / 2;
   const perRow = Math.min(6, Math.max(1, Math.ceil(army.length / 2)));
 
-  return army.map((item, index): Regiment => {
+  const regiments = army.map((item, index): Regiment => {
     const definition = UNITS[item.type];
     const row = Math.floor(index / perRow);
     const column = index % perRow;
@@ -347,6 +455,7 @@ function createRegiments(
       casualties: 0,
       speedNow: 0,
       statMultiplier,
+      routeLane: 790,
     };
     const maxHp = upgradedStat(item, "health", definition.health) * statMultiplier;
     regiment.soldiers = Array.from(
@@ -365,6 +474,9 @@ function createRegiments(
           alive: true,
           routed: false,
           attackTimer: (soldierIndex % 6) * 0.08,
+          attackPulse: 0,
+          hitPulse: 0,
+          hitAngle: facing,
           deathTime: 0,
           kills: 0,
         };
@@ -372,6 +484,9 @@ function createRegiments(
     );
     return regiment;
   });
+
+  arrangeDeployment(regiments, map, deployment, team);
+  return regiments;
 }
 
 export class BattleEngine {
@@ -429,6 +544,10 @@ export class BattleEngine {
 
   private step(dt: number) {
     this.elapsed += dt;
+    for (const soldier of this.soldiers) {
+      soldier.attackPulse = Math.max(0, soldier.attackPulse - dt * 3.4);
+      soldier.hitPulse = Math.max(0, soldier.hitPulse - dt * 2.6);
+    }
     for (const regiment of this.regiments) {
       this.updateRegiment(regiment, dt);
     }
@@ -507,7 +626,13 @@ export class BattleEngine {
     const enemies = this.activeRegiments(regiment.team === "player" ? "enemy" : "player");
     if (!enemies.length) return undefined;
     const current = enemies.find((enemy) => enemy.id === regiment.targetId);
-    if (current && distance(regiment, current) < 520) return current;
+    if (
+      current &&
+      distance(regiment, current) < 520 &&
+      (regiment.type !== "archer" || this.hasLineOfSight(regiment, current))
+    ) {
+      return current;
+    }
     let best = enemies[0];
     let bestScore = Number.POSITIVE_INFINITY;
     for (const enemy of enemies) {
@@ -516,7 +641,16 @@ export class BattleEngine {
       if (regiment.type === "cavalry" && enemy.type === "archer") score -= 320;
       if (regiment.type === "cavalry" && enemy.type === "spearShield" && enemy.brace) score += 420;
       if (regiment.type === "greatsword" && enemy.type === "swordShield") score -= 130;
-      if (regiment.type === "archer" && enemy.type === "greatsword") score -= 90;
+      if (regiment.type === "archer") {
+        const visible = this.hasLineOfSight(regiment, enemy);
+        if (enemy.type === "greatsword") score -= 90;
+        if (UNITS[enemy.type].shield === 0) score -= 45;
+        if (visible && distance(regiment, enemy) <= this.effectiveRange(regiment)) {
+          score -= 260;
+        } else if (!visible) {
+          score += 220;
+        }
+      }
       if (score < bestScore) {
         best = enemy;
         bestScore = score;
@@ -610,6 +744,24 @@ export class BattleEngine {
   }
 
   private waypointFor(regiment: Regiment, destination: Point) {
+    if (this.map.key === "village") {
+      const lane = regiment.routeLane;
+      const movingNorth = destination.y < regiment.y - 20;
+      const movingSouth = destination.y > regiment.y + 20;
+      if (movingNorth && regiment.y > 205) {
+        if (regiment.y > 705 && Math.abs(regiment.x - lane) > 14) {
+          return { x: lane, y: Math.max(730, regiment.y) };
+        }
+        return { x: lane, y: 180 };
+      }
+      if (movingSouth && regiment.y < 705) {
+        if (regiment.y < 205 && Math.abs(regiment.x - lane) > 14) {
+          return { x: lane, y: Math.min(180, regiment.y) };
+        }
+        return { x: lane, y: 730 };
+      }
+    }
+
     if (
       this.map.water &&
       (regiment.y < this.map.water.y) !==
@@ -680,13 +832,24 @@ export class BattleEngine {
       x: regiment.x + Math.cos(direction) * move,
       y: regiment.y + Math.sin(direction) * move,
     };
-    if (isPointWalkable(this.map, next, UNITS[regiment.type].collisionRadius + 4)) {
+    if (isPointWalkable(this.map, next, UNITS[regiment.type].collisionRadius)) {
       regiment.x = next.x;
       regiment.y = next.y;
       regiment.speedNow = speed;
       if (regiment.type === "cavalry") regiment.chargeDistance += move;
     } else {
-      regiment.speedNow = 0;
+      const radius = UNITS[regiment.type].collisionRadius;
+      const xOnly = { x: next.x, y: regiment.y };
+      const yOnly = { x: regiment.x, y: next.y };
+      if (isPointWalkable(this.map, xOnly, radius)) {
+        regiment.x = xOnly.x;
+        regiment.speedNow = speed * 0.7;
+      } else if (isPointWalkable(this.map, yOnly, radius)) {
+        regiment.y = yOnly.y;
+        regiment.speedNow = speed * 0.7;
+      } else {
+        regiment.speedNow = 0;
+      }
     }
     regiment.facing +=
       normalizeAngle(direction - regiment.facing) * Math.min(1, dt * 3.3);
@@ -761,6 +924,7 @@ export class BattleEngine {
     defenderRegiment: Regiment,
     defender: Soldier,
   ) {
+    attacker.attackPulse = 1;
     const attackDefinition = UNITS[attackerRegiment.type];
     const defendDefinition = UNITS[defenderRegiment.type];
     const attackStats = regimentStats(attackerRegiment);
@@ -814,7 +978,12 @@ export class BattleEngine {
     damage: number,
     sourceRegiment?: Regiment,
     sourceSoldier?: Soldier,
+    impactAngle?: number,
   ) {
+    soldier.hitPulse = 1;
+    soldier.hitAngle =
+      impactAngle ??
+      (sourceSoldier ? angleTo(sourceSoldier, soldier) : soldier.facing);
     soldier.hp -= damage;
     regiment.morale = Math.max(0, regiment.morale - damage * 0.018);
     if (soldier.hp > 0 || !soldier.alive) return;
@@ -840,6 +1009,7 @@ export class BattleEngine {
     for (let index = 0; index < arrows; index += 1) {
       const shooter = shooters[Math.floor(this.random.next() * shooters.length)];
       const targetSoldier = targets[Math.floor(this.random.next() * targets.length)];
+      shooter.attackPulse = 1;
       const direction = angleTo(shooter, targetSoldier);
       const speed = UNITS.archer.projectileSpeed ?? 285;
       const flightTime = distance(shooter, targetSoldier) / speed;
@@ -895,7 +1065,7 @@ export class BattleEngine {
           if (frontal && definition.shield > 0) {
             damage *= 1 - definition.shield / 100;
           }
-          this.applyDamage(regiment, target, damage, source);
+          this.applyDamage(regiment, target, damage, source, undefined, incoming);
         }
       }
       this.projectiles.splice(index, 1);

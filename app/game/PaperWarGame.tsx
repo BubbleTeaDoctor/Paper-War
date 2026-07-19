@@ -486,6 +486,13 @@ export default function PaperWarGame() {
     setInspect(battleRef.current?.toggleInspect() ?? false);
   };
 
+  const returnHome = () => {
+    setBattleStarted(false);
+    setPaused(false);
+    setSelection(undefined);
+    setScreen("menu");
+  };
+
   const resolveCampaignResult = () => {
     if (!result) return;
     if (result.winner !== "player") {
@@ -727,9 +734,9 @@ export default function PaperWarGame() {
             <div className="battle-title">
               <button
                 className="icon-button"
-                onClick={() => setScreen(mode === "campaign" ? "builder" : "sandbox")}
-                disabled={battleStarted}
-                aria-label="返回"
+                onClick={returnHome}
+                aria-label="返回主页"
+                title="返回主页"
               >
                 ←
               </button>

@@ -18,6 +18,7 @@ import {
 } from "./data";
 import {
   BattleEngine,
+  rotationHandlePosition,
   type BattleResult,
   type Regiment,
   type SelectionView,
@@ -373,6 +374,17 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           context.save();
           context.translate(projectile.x, projectile.y);
           context.rotate(Math.atan2(projectile.vy, projectile.vx));
+          if (engine.inspect) {
+            context.strokeStyle =
+              projectile.team === "player"
+                ? "rgba(36, 101, 172, .45)"
+                : "rgba(181, 66, 50, .45)";
+            context.lineWidth = 2;
+            context.beginPath();
+            context.moveTo(-38, 0);
+            context.lineTo(-11, 0);
+            context.stroke();
+          }
           if (arrow) {
             context.drawImage(arrow, -13, -2.5, 26, 5);
           } else {
@@ -402,13 +414,54 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           const height = cavalry ? 43 : 36;
           const selected = regiment.id === engine.selectedId;
           const teamColor = regiment.team === "player" ? "#2465ac" : "#b54232";
+          const attackOffset =
+            soldier.attackPulse > 0
+              ? Math.sin((1 - soldier.attackPulse) * Math.PI) * 9
+              : 0;
+          const hitShake =
+            soldier.hitPulse > 0
+              ? Math.sin((1 - soldier.hitPulse) * Math.PI * 5) * 3.5
+              : 0;
           context.save();
-          context.translate(soldier.x, soldier.y);
+          context.translate(
+            soldier.x +
+              Math.cos(soldier.facing) * attackOffset +
+              Math.cos(soldier.hitAngle + Math.PI / 2) * hitShake,
+            soldier.y +
+              Math.sin(soldier.facing) * attackOffset +
+              Math.sin(soldier.hitAngle + Math.PI / 2) * hitShake,
+          );
+          if (soldier.hitPulse > 0) {
+            context.save();
+            context.rotate(soldier.hitAngle);
+            context.strokeStyle = `rgba(177, 49, 38, ${0.25 + soldier.hitPulse * 0.7})`;
+            context.lineWidth = 2.5;
+            for (const spread of [-0.38, 0, 0.38]) {
+              context.rotate(spread);
+              context.beginPath();
+              context.moveTo(5, 0);
+              context.lineTo(13 + soldier.hitPulse * 5, 0);
+              context.stroke();
+              context.rotate(-spread);
+            }
+            context.restore();
+          }
           context.rotate(soldier.facing + Math.PI / 2);
           if (!soldier.alive) {
-            context.rotate(Math.PI / 2);
-            context.globalAlpha = 0.42;
-            if (image) context.drawImage(image, -height / 2, -6, height, 12);
+            const fall = Math.min(1, (engine.elapsed - soldier.deathTime) / 0.42);
+            const fallenWidth = width + (height - width) * fall;
+            const fallenHeight = height + (11 - height) * fall;
+            context.rotate((Math.PI / 2) * fall);
+            context.globalAlpha = 0.86 - fall * 0.44;
+            if (image) {
+              context.drawImage(
+                image,
+                -fallenWidth / 2,
+                -fallenHeight / 2,
+                fallenWidth,
+                fallenHeight,
+              );
+            }
             context.restore();
             continue;
           }
@@ -439,6 +492,11 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           } else {
             context.fillStyle = "#f3ead1";
             context.fillRect(-width / 2, -height / 2, width, height);
+          }
+          if (soldier.hitPulse > 0) {
+            context.fillStyle = `rgba(188, 48, 38, ${soldier.hitPulse * 0.35})`;
+            drawRoundedRect(context, -width / 2, -height / 2, width, height, 3);
+            context.fill();
           }
           if (soldier.hp < soldier.maxHp * 0.94 || selected) {
             const ratio = Math.max(0, soldier.hp / soldier.maxHp);
@@ -490,10 +548,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             }
           }
           if (engine.phase === "deployment") {
-            const handle = {
-              x: regiment.x + Math.cos(regiment.facing) * 75,
-              y: regiment.y + Math.sin(regiment.facing) * 75,
-            };
+            const handle = rotationHandlePosition(regiment);
             context.strokeStyle = "#f0a728";
             context.fillStyle = "#fff2b9";
             context.lineWidth = 4;
@@ -571,6 +626,24 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           engine.phase === "deployment" && !allowEnemyDeployment
             ? "player"
             : undefined;
+        const selected = engine.regiments.find(
+          (candidate) => candidate.id === engine.selectedId,
+        );
+        if (
+          engine.phase === "deployment" &&
+          selected &&
+          (!selectableTeam || selected.team === selectableTeam) &&
+          distance(point, rotationHandlePosition(selected)) <
+            28 / cameraRef.current.zoom
+        ) {
+          draggingRef.current = {
+            type: "rotate",
+            regiment: selected,
+            lastX: event.clientX,
+            lastY: event.clientY,
+          };
+          return;
+        }
         const regiment = engine.regimentAt(point, selectableTeam);
         if (!regiment) {
           engine.selectedId = undefined;
@@ -580,12 +653,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         engine.selectedId = regiment.id;
         onSelection(engine.getSelection());
         if (engine.phase !== "deployment") return;
-        const handle = {
-          x: regiment.x + Math.cos(regiment.facing) * 75,
-          y: regiment.y + Math.sin(regiment.facing) * 75,
-        };
         draggingRef.current = {
-          type: distance(point, handle) < 26 ? "rotate" : "formation",
+          type: "formation",
           regiment,
           lastX: event.clientX,
           lastY: event.clientY,
