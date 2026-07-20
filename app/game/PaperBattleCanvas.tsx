@@ -14,11 +14,13 @@ import {
   WORLD_WIDTH,
   type ArmyItem,
   type MapKey,
+  type MapObstacle,
   type Team,
 } from "./data";
 import {
   BattleEngine,
   rotationHandlePosition,
+  type BattleOverview,
   type BattleResult,
   type Regiment,
   type SelectionView,
@@ -41,6 +43,7 @@ interface Props {
   allowEnemyDeployment: boolean;
   enemyStatMultiplier?: number;
   onSelection: (selection?: SelectionView) => void;
+  onOverview: (overview: BattleOverview) => void;
   onEnd: (result: BattleResult) => void;
 }
 
@@ -86,20 +89,26 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       allowEnemyDeployment,
       enemyStatMultiplier,
       onSelection,
+      onOverview,
       onEnd,
     },
     forwardedRef,
   ) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const engineRef = useRef<BattleEngine | undefined>(undefined);
-    const cameraRef = useRef<CameraState>({ x: 800, y: 450, zoom: 1 });
+    const cameraRef = useRef<CameraState>({
+      x: WORLD_WIDTH / 2,
+      y: WORLD_HEIGHT / 2,
+      zoom: 1,
+    });
     const imagesRef = useRef<Record<string, HTMLImageElement>>({});
     const draggingRef = useRef<
       | {
-      type: "formation" | "rotate" | "camera";
-      regiment?: Regiment;
-      lastX: number;
-      lastY: number;
+          type: "formation" | "rotate" | "camera" | "obstacle";
+          regiment?: Regiment;
+          obstacle?: MapObstacle;
+          lastX: number;
+          lastY: number;
         }
       | undefined
     >(undefined);
@@ -144,12 +153,18 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         onEnd,
       });
       engineRef.current = engine;
-      cameraRef.current = { x: 800, y: 450, zoom: 1 };
+      cameraRef.current = {
+        x: WORLD_WIDTH / 2,
+        y: WORLD_HEIGHT / 2,
+        zoom: 1,
+      };
       onSelection(undefined);
+      onOverview(engine.getBattleOverview());
 
       const sources = [
         MAPS[mapKey].image,
         ...Object.values(UNITS).map((unit) => unit.image),
+        ...MAPS[mapKey].obstacles.map((obstacle) => obstacle.image),
         "/assets/tokens/arrow.png",
       ];
       let cancelled = false;
@@ -177,6 +192,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       allowEnemyDeployment,
       enemyStatMultiplier,
       onEnd,
+      onOverview,
       onSelection,
     ]);
 
@@ -283,22 +299,6 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             map.ford.height,
           );
         }
-        for (const obstacle of map.obstacles) {
-          context.fillStyle = "rgba(126, 50, 34, .15)";
-          context.strokeStyle = "#7e3222";
-          context.fillRect(
-            obstacle.x,
-            obstacle.y,
-            obstacle.width,
-            obstacle.height,
-          );
-          context.strokeRect(
-            obstacle.x,
-            obstacle.y,
-            obstacle.width,
-            obstacle.height,
-          );
-        }
         if (map.hill) {
           context.beginPath();
           context.ellipse(
@@ -328,6 +328,118 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           context.setLineDash([9, 7]);
           context.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
           context.restore();
+        }
+      };
+
+      const drawTerrainCues = (map: (typeof MAPS)[MapKey]) => {
+        context.save();
+        context.textAlign = "center";
+        context.font = '700 24px "KaiTi", "STKaiti", serif';
+        if (map.hill) {
+          context.fillStyle = "rgba(205, 158, 45, .07)";
+          context.strokeStyle = "rgba(133, 93, 27, .42)";
+          context.lineWidth = 2;
+          context.setLineDash([18, 13]);
+          context.beginPath();
+          context.ellipse(
+            map.hill.x,
+            map.hill.y,
+            map.hill.radiusX,
+            map.hill.radiusY,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          context.fill();
+          context.stroke();
+          context.setLineDash([]);
+          context.fillStyle = "rgba(103, 70, 20, .82)";
+          context.fillText(
+            "坡地 · 上坡慢 / 下坡快 · 高打低 ↑",
+            map.hill.x,
+            map.hill.y - map.hill.radiusY + 34,
+          );
+        }
+        if (map.ford) {
+          context.fillStyle = "rgba(41, 132, 158, .08)";
+          context.fillRect(
+            map.ford.x,
+            map.ford.y,
+            map.ford.width,
+            map.ford.height,
+          );
+          context.fillStyle = "rgba(34, 91, 107, .82)";
+          context.fillText(
+            "浅滩 · 移速 ↓",
+            map.ford.x + map.ford.width / 2,
+            map.ford.y + 38,
+          );
+        }
+        context.restore();
+      };
+
+      const drawMapObstacles = (
+        engine: BattleEngine,
+        map: (typeof MAPS)[MapKey],
+      ) => {
+        for (const obstacle of map.obstacles) {
+          const image = imagesRef.current[obstacle.image];
+          if (image) {
+            context.drawImage(
+              image,
+              obstacle.sprite.x,
+              obstacle.sprite.y,
+              obstacle.sprite.width,
+              obstacle.sprite.height,
+              obstacle.x,
+              obstacle.y,
+              obstacle.width,
+              obstacle.height,
+            );
+          }
+          const selected =
+            engine.phase === "deployment" &&
+            engine.selectedObstacleName === obstacle.name;
+          if (engine.inspect || selected) {
+            context.save();
+            context.strokeStyle = selected
+              ? "#e9a526"
+              : "rgba(126, 50, 34, .88)";
+            context.fillStyle = selected
+              ? "#9a6414"
+              : "rgba(126, 50, 34, .78)";
+            context.lineWidth = selected ? 5 : 3;
+            context.setLineDash([12, 8]);
+            if (obstacle.collisionShape === "ellipse") {
+              context.beginPath();
+              context.ellipse(
+                obstacle.x + obstacle.width / 2,
+                obstacle.y + obstacle.height / 2,
+                obstacle.width / 2,
+                obstacle.height / 2,
+                0,
+                0,
+                Math.PI * 2,
+              );
+              context.stroke();
+            } else {
+              context.strokeRect(
+                obstacle.x,
+                obstacle.y,
+                obstacle.width,
+                obstacle.height,
+              );
+            }
+            context.setLineDash([]);
+            context.font = '700 18px "KaiTi", "STKaiti", serif';
+            context.textAlign = "center";
+            context.fillText(
+              obstacle.name,
+              obstacle.x + obstacle.width / 2,
+              obstacle.y - 9,
+            );
+            context.restore();
+          }
         }
       };
 
@@ -399,6 +511,157 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         }
       };
 
+      const drawImpacts = (engine: BattleEngine) => {
+        for (const impact of engine.impacts) {
+          const life = Math.max(0, impact.ttl / impact.maxTtl);
+          const spread = 12 + Math.min(72, impact.force * 0.28) * (1 - life);
+          context.save();
+          context.translate(impact.x, impact.y);
+          context.rotate(impact.angle);
+          context.strokeStyle = impact.knockdown
+            ? `rgba(154, 48, 35, ${life * 0.9})`
+            : `rgba(73, 55, 35, ${life * 0.7})`;
+          context.lineWidth = impact.knockdown ? 4 : 2.5;
+          for (const offset of [-0.42, -0.18, 0.18, 0.42]) {
+            context.save();
+            context.rotate(offset);
+            context.beginPath();
+            context.moveTo(-spread * 0.2, 0);
+            context.lineTo(spread, 0);
+            context.stroke();
+            context.restore();
+          }
+          if (engine.inspect) {
+            context.rotate(-impact.angle);
+            context.fillStyle = `rgba(87, 55, 31, ${life})`;
+            context.font = '800 18px "KaiTi", "STKaiti", serif';
+            context.textAlign = "center";
+            context.fillText(`冲击 ${Math.round(impact.force)}`, 0, -22);
+          }
+          context.restore();
+        }
+      };
+
+      const drawDamageNumbers = (engine: BattleEngine) => {
+        const styles = {
+          melee: { label: "", color: "#b33b2f", size: 20 },
+          ranged: { label: "箭", color: "#28679f", size: 20 },
+          charge: { label: "冲锋", color: "#c36b16", size: 25 },
+          brace: { label: "反冲", color: "#77528f", size: 22 },
+        } as const;
+        for (const effect of engine.damageEffects) {
+          const life = Math.max(0, effect.ttl / effect.maxTtl);
+          const progress = 1 - life;
+          const style = styles[effect.kind];
+          const x = effect.x + ((effect.id % 5) - 2) * 7;
+          const y = effect.y - 30 - progress * 48;
+          const prefix = style.label ? `${style.label} ` : "";
+          const text = `${prefix}-${Math.max(1, Math.round(effect.damage))}${
+            effect.killed ? " 斩杀" : ""
+          }`;
+          context.save();
+          context.globalAlpha = Math.min(1, life * 1.8);
+          context.font = `900 ${style.size + (effect.killed ? 2 : 0)}px "KaiTi", "STKaiti", serif`;
+          context.textAlign = "center";
+          context.textBaseline = "middle";
+          context.lineJoin = "round";
+          context.lineWidth = effect.kind === "charge" ? 6 : 5;
+          context.strokeStyle = "rgba(255, 247, 218, .92)";
+          context.strokeText(text, x, y);
+          context.fillStyle = style.color;
+          context.fillText(text, x, y);
+          context.restore();
+        }
+      };
+
+      const drawMoraleStatus = (engine: BattleEngine) => {
+        for (const regiment of engine.regiments) {
+          if (regiment.withdrawn) continue;
+          const survivors = regiment.soldiers.filter((soldier) => soldier.alive);
+          if (!survivors.length) continue;
+          const moraleRatio = regiment.morale / regiment.maxMorale;
+          let text = "";
+          let color = "#8b5f24";
+          if (regiment.heroFrenzy) {
+            text = "主帅阵亡 · 亲卫狂暴！";
+            color = "#a52f24";
+          } else if (regiment.mode === "败退") {
+            text = "全军败退！";
+            color = "#76261f";
+          } else if (regiment.mode === "溃逃") {
+            text =
+              regiment.rallyProgress > 0
+                ? `溃逃 · 重整 ${Math.round(
+                    (regiment.rallyProgress / 4.5) * 100,
+                  )}%`
+                : "溃逃！";
+            color = "#a22f28";
+          } else if (regiment.mode === "重整") {
+            text = "重整旗鼓";
+            color = "#397245";
+          } else if (moraleRatio <= 0.3) {
+            text = "濒临溃败";
+            color = "#a22f28";
+          } else if (moraleRatio <= 0.55) {
+            text = "动摇";
+          }
+          if (!text) continue;
+
+          const bounds = engine.formationBounds(regiment);
+          const x = regiment.x;
+          const y = bounds.y - 27;
+          context.save();
+          context.font = '900 20px "KaiTi", "STKaiti", serif';
+          context.textAlign = "center";
+          context.textBaseline = "middle";
+          context.lineWidth = 5;
+          context.lineJoin = "round";
+          context.strokeStyle = "rgba(255, 247, 218, .94)";
+          context.strokeText(text, x, y);
+          context.fillStyle = color;
+          context.fillText(text, x, y);
+          context.restore();
+        }
+      };
+
+      const drawStaminaBars = (engine: BattleEngine) => {
+        for (const regiment of engine.regiments) {
+          if (regiment.withdrawn) continue;
+          const survivors = regiment.soldiers.filter(
+            (soldier) => soldier.alive,
+          );
+          if (!survivors.length) continue;
+          const ratio =
+            survivors.reduce(
+              (sum, soldier) =>
+                sum + soldier.stamina / soldier.maxStamina,
+              0,
+            ) / survivors.length;
+          const bounds = engine.formationBounds(regiment);
+          const width = 62;
+          const height = 6;
+          const x = regiment.x - width / 2;
+          const y = bounds.y - 14;
+          context.save();
+          context.fillStyle = "rgba(48, 40, 29, .55)";
+          drawRoundedRect(context, x, y, width, height, 3);
+          context.fill();
+          context.fillStyle =
+            ratio > 0.6
+              ? "#79a94f"
+              : ratio > 0.3
+                ? "#d59a39"
+                : "#b64a36";
+          drawRoundedRect(context, x, y, width * Math.max(0, ratio), height, 3);
+          context.fill();
+          context.strokeStyle = "rgba(255, 246, 214, .82)";
+          context.lineWidth = 1;
+          drawRoundedRect(context, x, y, width, height, 3);
+          context.stroke();
+          context.restore();
+        }
+      };
+
       const drawSoldiers = (engine: BattleEngine) => {
         const selection = engine.getSelection();
         const sorted = [...engine.soldiers].sort((a, b) => a.y - b.y);
@@ -406,12 +669,17 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           const regiment = engine.regiments.find(
             (candidate) => candidate.id === soldier.regimentId,
           );
-          if (!regiment) continue;
+          if (!regiment || regiment.withdrawn) continue;
           const definition = UNITS[regiment.type];
-          const image = imagesRef.current[definition.image];
-          const cavalry = regiment.type === "cavalry";
-          const width = cavalry ? 35 : 22;
-          const height = cavalry ? 43 : 36;
+          const imageSource =
+            soldier.isCommander
+              ? definition.image
+              : UNITS[definition.baseType].image;
+          const image = imagesRef.current[imageSource];
+          const cavalry = definition.baseType === "cavalry";
+          const commanderScale = soldier.isCommander ? 1.28 : 1;
+          const width = (cavalry ? 35 : 22) * commanderScale;
+          const height = (cavalry ? 43 : 36) * commanderScale;
           const selected = regiment.id === engine.selectedId;
           const teamColor = regiment.team === "player" ? "#2465ac" : "#b54232";
           const attackOffset =
@@ -465,6 +733,27 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.restore();
             continue;
           }
+          if (soldier.knockedUntil > engine.elapsed) {
+            const age = engine.elapsed - soldier.knockdownStarted;
+            const remaining = soldier.knockedUntil - engine.elapsed;
+            let down = Math.min(1, age / 0.22);
+            if (remaining < 0.38) down *= Math.max(0, remaining / 0.38);
+            const fallenWidth = width + (height - width) * down;
+            const fallenHeight = height + (10 - height) * down;
+            context.rotate((Math.PI / 2) * down);
+            context.globalAlpha = 0.9;
+            if (image) {
+              context.drawImage(
+                image,
+                -fallenWidth / 2,
+                -fallenHeight / 2,
+                fallenWidth,
+                fallenHeight,
+              );
+            }
+            context.restore();
+            continue;
+          }
 
           context.fillStyle = "rgba(30, 24, 17, .18)";
           context.beginPath();
@@ -498,6 +787,20 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             drawRoundedRect(context, -width / 2, -height / 2, width, height, 3);
             context.fill();
           }
+          if (soldier.isCommander) {
+            context.fillStyle = "#f2bd3b";
+            context.strokeStyle = "#6f421b";
+            context.lineWidth = 1.5;
+            context.beginPath();
+            context.arc(0, -height / 2 - 8, 7, 0, Math.PI * 2);
+            context.fill();
+            context.stroke();
+            context.fillStyle = "#5d3518";
+            context.font = '900 8px "KaiTi", "STKaiti", serif';
+            context.textAlign = "center";
+            context.textBaseline = "middle";
+            context.fillText("帅", 0, -height / 2 - 8);
+          }
           if (soldier.hp < soldier.maxHp * 0.94 || selected) {
             const ratio = Math.max(0, soldier.hp / soldier.maxHp);
             context.fillStyle = "rgba(43, 36, 29, .35)";
@@ -505,22 +808,35 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.fillStyle = ratio > 0.45 ? "#4e9a53" : "#be4839";
             context.fillRect(-width / 2, -height / 2 - 6, width * ratio, 3);
           }
-          if (engine.inspect) {
-            context.strokeStyle =
-              regiment.team === "player"
-                ? "rgba(36, 101, 172, .55)"
-                : "rgba(181, 66, 50, .55)";
-            context.lineWidth = 1.4;
-            context.beginPath();
-            context.arc(0, 0, definition.collisionRadius, 0, Math.PI * 2);
-            context.stroke();
-          }
           context.restore();
         }
 
         if (selection) {
           const { regiment, definition } = selection;
           context.save();
+          if (selection.terrainName !== "平地") {
+            const bounds = engine.formationBounds(regiment);
+            const label = `${selection.terrainName} · ${selection.terrainDetail}`;
+            context.font = '700 19px "KaiTi", "STKaiti", serif';
+            const labelWidth = Math.min(500, context.measureText(label).width + 24);
+            const labelX = regiment.x - labelWidth / 2;
+            const labelY = bounds.y - 42;
+            context.fillStyle =
+              selection.terrainTone === "penalty"
+                ? "rgba(216, 237, 240, .94)"
+                : "rgba(255, 241, 190, .94)";
+            context.strokeStyle =
+              selection.terrainTone === "penalty" ? "#3e7881" : "#946f21";
+            context.lineWidth = 2;
+            context.setLineDash([]);
+            drawRoundedRect(context, labelX, labelY, labelWidth, 30, 6);
+            context.fill();
+            context.stroke();
+            context.fillStyle = "#3c3024";
+            context.textAlign = "center";
+            context.textBaseline = "middle";
+            context.fillText(label, regiment.x, labelY + 15, labelWidth - 14);
+          }
           if (definition.range) {
             context.strokeStyle = "rgba(37, 83, 128, .68)";
             context.fillStyle = "rgba(80, 145, 194, .08)";
@@ -536,16 +852,27 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             );
             context.fill();
             context.stroke();
-            const target = engine.regiments.find(
-              (candidate) => candidate.id === regiment.targetId,
-            );
-            if (target) {
-              context.strokeStyle = "#a23c32";
-              context.beginPath();
-              context.moveTo(regiment.x, regiment.y);
-              context.lineTo(target.x, target.y);
-              context.stroke();
-            }
+          }
+          const target = engine.regiments.find(
+            (candidate) => candidate.id === regiment.targetId,
+          );
+          if (target && regiment.orderedTargetId === target.id) {
+            context.strokeStyle = "#d07b24";
+            context.lineWidth = 4;
+            context.setLineDash([14, 9]);
+            context.beginPath();
+            context.moveTo(regiment.x, regiment.y);
+            context.lineTo(target.x, target.y);
+            context.stroke();
+            context.setLineDash([]);
+            context.beginPath();
+            context.arc(target.x, target.y, 34, 0, Math.PI * 2);
+            context.stroke();
+            context.fillStyle = "#8f3d24";
+            context.font = '900 18px "KaiTi", "STKaiti", serif';
+            context.textAlign = "center";
+            context.textBaseline = "bottom";
+            context.fillText("攻击目标", target.x, target.y - 38);
           }
           if (engine.phase === "deployment") {
             const handle = rotationHandlePosition(regiment);
@@ -595,14 +922,21 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.fillStyle = "#f3ead2";
             context.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
           }
+          drawTerrainCues(engine.map);
+          drawMapObstacles(engine, engine.map);
           drawDeployment(engine);
           if (engine.inspect) drawTerrainInspection(engine, engine.map);
           drawProjectiles(engine);
           drawSoldiers(engine);
+          drawStaminaBars(engine);
+          drawImpacts(engine);
+          drawDamageNumbers(engine);
+          drawMoraleStatus(engine);
           context.restore();
 
           if (timestamp - lastSelectionUpdate > 160) {
             onSelection(engine.getSelection());
+            onOverview(engine.getBattleOverview());
             lastSelectionUpdate = timestamp;
           }
         }
@@ -644,12 +978,39 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           };
           return;
         }
+        if (engine.phase === "deployment" && allowEnemyDeployment) {
+          const obstacle = engine.obstacleAt(point);
+          if (obstacle) {
+            engine.selectedId = undefined;
+            engine.selectedObstacleName = obstacle.name;
+            onSelection(undefined);
+            draggingRef.current = {
+              type: "obstacle",
+              obstacle,
+              lastX: event.clientX,
+              lastY: event.clientY,
+            };
+            return;
+          }
+        }
         const regiment = engine.regimentAt(point, selectableTeam);
         if (!regiment) {
           engine.selectedId = undefined;
+          engine.selectedObstacleName = undefined;
           onSelection(undefined);
           return;
         }
+        if (
+          engine.phase === "battle" &&
+          selected?.team === "player" &&
+          regiment.team === "enemy" &&
+          engine.issueAttackOrder(selected.id, regiment.id)
+        ) {
+          engine.selectedId = selected.id;
+          onSelection(engine.getSelection());
+          return;
+        }
+        engine.selectedObstacleName = undefined;
         engine.selectedId = regiment.id;
         onSelection(engine.getSelection());
         if (engine.phase !== "deployment") return;
@@ -677,6 +1038,12 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           return;
         }
         const point = worldFromClient(event.clientX, event.clientY);
+        if (dragging.type === "obstacle") {
+          if (dragging.obstacle) {
+            engine.moveObstacle(dragging.obstacle, point);
+          }
+          return;
+        }
         if (!dragging.regiment) return;
         if (dragging.type === "formation") {
           engine.moveFormation(dragging.regiment, point);
@@ -740,7 +1107,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         window.removeEventListener("keydown", keyDown);
         window.removeEventListener("keyup", keyUp);
       };
-    }, [allowEnemyDeployment, onEnd, onSelection, scenarioKey]);
+    }, [allowEnemyDeployment, onEnd, onOverview, onSelection, scenarioKey]);
 
     return (
       <canvas

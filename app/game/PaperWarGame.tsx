@@ -22,7 +22,11 @@ import {
   PaperBattleCanvas,
   type BattleCanvasHandle,
 } from "./PaperBattleCanvas";
-import type { BattleResult, SelectionView } from "./engine";
+import type {
+  BattleOverview,
+  BattleResult,
+  SelectionView,
+} from "./engine";
 import "./game.css";
 
 type Screen = "menu" | "builder" | "sandbox" | "battlefield" | "result";
@@ -44,6 +48,44 @@ interface SavedCampaign {
   campaignSeed: number;
 }
 
+function BattlePowerComparison({
+  overview,
+}: {
+  overview: BattleOverview;
+}) {
+  const total = overview.player + overview.enemy;
+  const playerShare = total > 0 ? (overview.player / total) * 100 : 50;
+  const enemyShare = 100 - playerShare;
+  const playerRemaining = overview.playerInitial
+    ? Math.round((overview.player / overview.playerInitial) * 100)
+    : 0;
+  const enemyRemaining = overview.enemyInitial
+    ? Math.round((overview.enemy / overview.enemyInitial) * 100)
+    : 0;
+  return (
+    <div
+      className="battle-power"
+      aria-label={`总军力：蓝方 ${overview.player}，红方 ${overview.enemy}`}
+    >
+      <div className="battle-power__labels">
+        <strong className="battle-power__player">
+          蓝方 {overview.player.toLocaleString("zh-CN")}
+          <small>{playerRemaining}%</small>
+        </strong>
+        <span>总军力</span>
+        <strong className="battle-power__enemy">
+          <small>{enemyRemaining}%</small>
+          红方 {overview.enemy.toLocaleString("zh-CN")}
+        </strong>
+      </div>
+      <div className="battle-power__track">
+        <i style={{ width: `${playerShare}%` }} />
+        <b style={{ width: `${enemyShare}%` }} />
+      </div>
+    </div>
+  );
+}
+
 const CAMPAIGN_MAPS: MapKey[] = [
   "hill",
   "river",
@@ -61,6 +103,9 @@ const INITIAL_PLAYER_COUNTS: ArmyCounts = {
   greatsword: 1,
   archer: 1,
   cavalry: 1,
+  heroInfantry: 0,
+  heroArcher: 0,
+  heroCavalry: 0,
 };
 
 const INITIAL_ENEMY_COUNTS: ArmyCounts = {
@@ -69,6 +114,9 @@ const INITIAL_ENEMY_COUNTS: ArmyCounts = {
   greatsword: 0,
   archer: 1,
   cavalry: 1,
+  heroInfantry: 0,
+  heroArcher: 0,
+  heroCavalry: 0,
 };
 
 function formatTime(seconds: number) {
@@ -267,6 +315,15 @@ function SelectionPanel({ selection }: { selection?: SelectionView }) {
           />
         </div>
       </div>
+      <div className="meter-row meter-row--stamina">
+        <label>
+          体力 · {selection.fatigueName}
+          <span>{Math.round(selection.averageStamina * 100)}%</span>
+        </label>
+        <div className="meter">
+          <i style={{ width: `${selection.averageStamina * 100}%` }} />
+        </div>
+      </div>
       <div className="selection-stats">
         <span>护甲 <b>{definition.armor}</b></span>
         <span>命中 <b>{selection.hitChance}%</b></span>
@@ -274,13 +331,80 @@ function SelectionPanel({ selection }: { selection?: SelectionView }) {
         <span>穿甲 <b>{definition.armorPierce}</b></span>
         <span>碰撞半径 <b>{definition.collisionRadius}</b></span>
         <span>当前速度 <b>{Math.round(regiment.speedNow)}</b></span>
+        <span>质量 <b>{definition.mass.toFixed(2)}</b></span>
         {definition.range ? <span>有效射程 <b>{Math.round(selection.effectiveRange)}</b></span> : null}
-        {definition.ammo ? <span>剩余齐射 <b>{regiment.ammo}/{definition.ammo}</b></span> : null}
+        {definition.ammo ? (
+          <span>
+            剩余箭矢{" "}
+            <b>
+              {regiment.ammo}/{definition.ammo * definition.soldiers}
+            </b>
+          </span>
+        ) : null}
+        {!definition.range ? (
+          <>
+            <span>相对速度 <b>{Math.round(selection.impactRelativeSpeed)}</b></span>
+            <span>当前冲击力 <b>{Math.round(selection.impactForce)}</b></span>
+            <span>冲锋伤害 <b>{Math.round(selection.impactDamage)}</b></span>
+            <span>蓄势完成 <b>{selection.impactReady}/{selection.alive}</b></span>
+          </>
+        ) : null}
+        {definition.baseType === "cavalry" ? (
+          <>
+            <span>
+              本轮冲击{" "}
+              <b>
+                {regiment.chargeParticipantIds.length}/
+                {Math.max(1, Math.ceil(selection.alive * 0.75))}
+              </b>
+            </span>
+            <span>完成冲锋 <b>{regiment.chargeCycles}</b></span>
+          </>
+        ) : null}
+      </div>
+      <div className={`terrain-effect terrain-effect--${selection.terrainTone}`}>
+        <small>当前地形</small>
+        <strong>{selection.terrainName}</strong>
+        <span>{selection.terrainDetail}</span>
       </div>
       <div className="target-note">
         <small>当前目标</small>
-        <strong>{selection.targetName}</strong>
+        <strong>
+          {selection.orderedTarget ? "手动锁定 · " : ""}
+          {selection.targetName}
+        </strong>
+        {regiment.team === "player" && regiment.mode !== "部署" ? (
+          <em>选中本军团后点击敌军，可更换攻击目标</em>
+        ) : null}
+        {regiment.mode === "溃逃" ? (
+          <em>
+            正在溃逃 · 重整进度{" "}
+            {Math.round((regiment.rallyProgress / 4.5) * 100)}%
+          </em>
+        ) : null}
+        {regiment.mode === "败退" ? <em>仅余 10% · 正在永久退出战场</em> : null}
+        {regiment.mode === "重整" ? <em>幸存者正在重整旗鼓</em> : null}
+        {selection.rallyProtectionRemaining > 0 ? (
+          <em>
+            重整保护 {Math.ceil(selection.rallyProtectionRemaining)} 秒
+          </em>
+        ) : null}
         {regiment.brace ? <em>枪阵已架好</em> : null}
+        {!definition.range && selection.impactReady > 0 ? (
+          <em>{selection.impactReady} 人已蓄满冲击</em>
+        ) : null}
+        {definition.heroRetinue !== undefined ? (
+          <em>
+            主帅{selection.commanderAlive ? "健在" : "阵亡"} · 亲卫{" "}
+            {selection.guardCount}/{definition.heroRetinue}
+            {regiment.heroFrenzy ? " · 狂暴中" : ""}
+          </em>
+        ) : null}
+        <em>
+          {definition.heroRetinue !== undefined
+            ? "主帅与亲卫永不因士气溃逃"
+            : "阵亡 75% 时溃败 · 仅余 10% 时永久退场"}
+        </em>
       </div>
       <p className="ai-copy">
         <span>AI</span>
@@ -308,6 +432,7 @@ export default function PaperWarGame() {
   const [scenario, setScenario] = useState<Scenario>();
   const [battleStarted, setBattleStarted] = useState(false);
   const [selection, setSelection] = useState<SelectionView>();
+  const [battleOverview, setBattleOverview] = useState<BattleOverview>();
   const [result, setResult] = useState<BattleResult>();
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -419,6 +544,7 @@ export default function PaperWarGame() {
     setSpeed(1);
     setInspect(false);
     setSelection(undefined);
+    setBattleOverview(undefined);
     setScreen("battlefield");
   };
 
@@ -456,6 +582,7 @@ export default function PaperWarGame() {
     setSpeed(1);
     setInspect(false);
     setSelection(undefined);
+    setBattleOverview(undefined);
     setScreen("battlefield");
   };
 
@@ -466,6 +593,10 @@ export default function PaperWarGame() {
 
   const handleSelection = useCallback((next?: SelectionView) => {
     setSelection(next);
+  }, []);
+
+  const handleOverview = useCallback((next: BattleOverview) => {
+    setBattleOverview(next);
   }, []);
 
   const beginBattle = () => {
@@ -490,6 +621,7 @@ export default function PaperWarGame() {
     setBattleStarted(false);
     setPaused(false);
     setSelection(undefined);
+    setBattleOverview(undefined);
     setScreen("menu");
   };
 
@@ -745,11 +877,14 @@ export default function PaperWarGame() {
                 <h1>{MAPS[scenario.mapKey].name}</h1>
               </div>
             </div>
+            {battleOverview ? (
+              <BattlePowerComparison overview={battleOverview} />
+            ) : null}
             <div className="toolbar-actions">
               <button
                 className={inspect ? "is-active" : ""}
                 onClick={toggleInspect}
-                title="显示地形多边形、士兵碰撞圆、军团包围盒和弓箭弹道"
+                title="显示地形区域、纸片障碍边界、选中军团包围盒、冲击力和弓箭弹道"
               >
                 {inspect ? "关闭检视" : "战术检视 I"}
               </button>
@@ -788,11 +923,19 @@ export default function PaperWarGame() {
                 allowEnemyDeployment={mode === "sandbox"}
                 enemyStatMultiplier={scenario.enemyStatMultiplier}
                 onSelection={handleSelection}
+                onOverview={handleOverview}
                 onEnd={handleBattleEnd}
               />
               <div className="camera-hint">
-                <span>拖动兵牌布阵</span>
-                <span>拖黄色圆点调朝向</span>
+                {battleStarted ? (
+                  <span>点击己方军团，再点击敌军锁定攻击目标</span>
+                ) : (
+                  <>
+                    <span>拖动兵牌布阵 · 可重叠</span>
+                    {mode === "sandbox" ? <span>拖动纸片障碍调整地图</span> : null}
+                    <span>拖黄色圆点调朝向</span>
+                  </>
+                )}
                 <span>WASD / 中键移动镜头</span>
                 <span>滚轮缩放</span>
               </div>
@@ -804,7 +947,9 @@ export default function PaperWarGame() {
             {MAPS[scenario.mapKey].notes.map((note) => (
               <span key={note}>{note}</span>
             ))}
-            <b>红蓝兵牌的身体互相阻挡；箭矢会被村屋截断视线。</b>
+            <b>
+              战斗中可指定攻击目标；所有军团拥有体力，低体力无法蓄成冲锋。
+            </b>
           </footer>
         </section>
       ) : null}
