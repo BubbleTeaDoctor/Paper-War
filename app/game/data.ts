@@ -10,8 +10,22 @@ export type HeroUnitKey =
   | "heroArcher"
   | "heroCavalry";
 export type UnitKey = CoreUnitKey | HeroUnitKey;
-export type MapKey = "hill" | "river" | "village";
+export type MapKey =
+  | "hill"
+  | "river"
+  | "village"
+  | "pinePass"
+  | "doubleBridge"
+  | "ruinField";
 export type UpgradeKey = "damage" | "health" | "morale" | "speed";
+
+export interface HeroSkillDefinition {
+  name: string;
+  cooldown: number;
+  duration: number;
+  effect: string;
+  trigger: string;
+}
 
 export interface UnitDefinition {
   key: UnitKey;
@@ -43,6 +57,7 @@ export interface UnitDefinition {
   heroRetinue?: number;
   commanderHealthMultiplier?: number;
   commanderDamageMultiplier?: number;
+  heroSkill?: HeroSkillDefinition;
   ai: string;
   traits: string[];
 }
@@ -83,7 +98,9 @@ export interface MapDefinition {
   obstacles: MapObstacle[];
   water?: Rect;
   bridge?: Rect;
+  bridges?: Rect[];
   ford?: Rect;
+  fords?: Rect[];
   hill?: Ellipse;
   notes: string[];
 }
@@ -276,8 +293,15 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     heroRetinue: 20,
     commanderHealthMultiplier: 3.2,
     commanderDamageMultiplier: 1.8,
+    heroSkill: {
+      name: "剑术",
+      cooldown: 30,
+      duration: 10,
+      effect: "命中率固定为 100%，穿甲提高 50%",
+      trigger: "首次贴近可攻击的敌军时自动使用",
+    },
     ai: "主帅带领二十名精锐亲卫接战；亲卫紧随主帅且永不溃逃，主帅阵亡后进入狂暴。",
-    traits: ["1 名主帅 + 20 名亲卫", "伤害转移给亲卫", "主帅阵亡后狂暴"],
+    traits: ["剑术 · 30 秒冷却", "伤害转移给亲卫", "主帅阵亡后狂暴"],
   },
   heroArcher: {
     key: "heroArcher",
@@ -309,8 +333,15 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     heroRetinue: 16,
     commanderHealthMultiplier: 2.8,
     commanderDamageMultiplier: 1.7,
+    heroSkill: {
+      name: "极速射击",
+      cooldown: 40,
+      duration: 15,
+      effect: "远程与近战攻击速度翻倍",
+      trigger: "进入有效射程并取得视线时自动使用",
+    },
     ai: "主帅带领十六名精锐射手集中射击；亲卫不会远离主帅，近身时使用精锐短兵器。",
-    traits: ["1 名主帅 + 16 名亲卫", "每人 40 支箭", "主帅阵亡后狂暴"],
+    traits: ["极速射击 · 40 秒冷却", "每人 40 支箭", "主帅阵亡后狂暴"],
   },
   heroCavalry: {
     key: "heroCavalry",
@@ -337,8 +368,15 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     heroRetinue: 10,
     commanderHealthMultiplier: 3,
     commanderDamageMultiplier: 1.85,
+    heroSkill: {
+      name: "骑术",
+      cooldown: 30,
+      duration: 5,
+      effect: "全军团移动速度提高 60%",
+      trigger: "目标进入约 4 秒路程时自动使用",
+    },
     ai: "主帅带领十名精锐重骑共同冲锋；亲卫紧随主帅，达到参战门槛后优先凿穿敌阵。",
-    traits: ["1 名主帅 + 10 名亲卫", "精锐重骑冲击", "主帅阵亡后狂暴"],
+    traits: ["骑术 · 30 秒冷却", "精锐重骑冲击", "主帅阵亡后狂暴"],
   },
 };
 
@@ -570,6 +608,210 @@ export const MAPS: Record<MapKey, MapDefinition> = {
     ],
     hill: scaledEllipse(800, 135, 430, 115),
     notes: ["纸屋与树木阻挡单位和箭矢", "栅栏阻挡单位但不会挡箭", "北侧坡地同样区分上坡、下坡与高打低"],
+  },
+  pinePass: {
+    key: "pinePass",
+    name: "松林隘口",
+    subtitle: "中央缓坡适合争夺，两翼松林迫使军团收拢",
+    image: "/assets/maps/pine-pass.png",
+    ...deployment,
+    obstacles: [
+      scaledObstacle(
+        "西北松树",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        145,
+        280,
+        72,
+        112,
+        { x: 72, y: 83, width: 267, height: 459 },
+      ),
+      scaledObstacle(
+        "西侧松树",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        245,
+        410,
+        68,
+        108,
+        { x: 72, y: 83, width: 267, height: 459 },
+      ),
+      scaledObstacle(
+        "西南松树",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        120,
+        525,
+        76,
+        118,
+        { x: 72, y: 83, width: 267, height: 459 },
+      ),
+      scaledObstacle(
+        "东北松树",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        1375,
+        280,
+        72,
+        112,
+        { x: 72, y: 83, width: 267, height: 459 },
+      ),
+      scaledObstacle(
+        "东侧松树",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        1275,
+        410,
+        68,
+        108,
+        { x: 72, y: 83, width: 267, height: 459 },
+      ),
+      scaledObstacle(
+        "东南松树",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        1400,
+        525,
+        76,
+        118,
+        { x: 72, y: 83, width: 267, height: 459 },
+      ),
+    ],
+    hill: scaledEllipse(800, 450, 310, 170),
+    notes: ["中央缓坡上坡慢、下坡快", "两翼松树阻挡单位与箭矢", "中路宽阔但高地会形成远程优势"],
+  },
+  doubleBridge: {
+    key: "doubleBridge",
+    name: "双桥河湾",
+    subtitle: "窄木桥、宽石桥与中央浅滩形成三条争夺线",
+    image: "/assets/maps/double-bridge.png",
+    ...deployment,
+    obstacles: [],
+    water: scaledRect(0, 310, 1600, 255),
+    bridges: [
+      scaledRect(445, 295, 105, 285),
+      scaledRect(1065, 295, 150, 285),
+    ],
+    ford: scaledRect(700, 310, 210, 255),
+    notes: ["两座桥保持正常移速，宽度与画面一致", "中央浅滩步兵移速 -45% · 骑兵约 -57%", "深水阻挡移动，迫使军团分路"],
+  },
+  ruinField: {
+    key: "ruinField",
+    name: "废墟围场",
+    subtitle: "断墙、旧栏与稀疏树丛把中央战场切成数个缺口",
+    image: "/assets/maps/ruin-field.png",
+    ...deployment,
+    obstacles: [
+      scaledObstacle(
+        "西侧旧栏",
+        "fence",
+        "rect",
+        false,
+        "/assets/obstacles/village-props.png",
+        390,
+        350,
+        150,
+        34,
+        { x: 381, y: 700, width: 407, height: 171 },
+      ),
+      scaledObstacle(
+        "北侧断栏",
+        "fence",
+        "rect",
+        false,
+        "/assets/obstacles/village-props.png",
+        670,
+        300,
+        115,
+        38,
+        { x: 816, y: 663, width: 248, height: 220 },
+      ),
+      scaledObstacle(
+        "东侧旧栏",
+        "fence",
+        "rect",
+        false,
+        "/assets/obstacles/village-props.png",
+        1010,
+        350,
+        160,
+        34,
+        { x: 381, y: 700, width: 407, height: 171 },
+      ),
+      scaledObstacle(
+        "南侧矮栏",
+        "fence",
+        "rect",
+        false,
+        "/assets/obstacles/village-props.png",
+        720,
+        555,
+        150,
+        34,
+        { x: 1103, y: 684, width: 403, height: 193 },
+      ),
+      scaledObstacle(
+        "废弃工坊",
+        "building",
+        "rect",
+        true,
+        "/assets/obstacles/village-buildings-v2.png",
+        485,
+        455,
+        116,
+        92,
+        { x: 61, y: 717, width: 582, height: 461 },
+      ),
+      scaledObstacle(
+        "旧石谷仓",
+        "building",
+        "rect",
+        true,
+        "/assets/obstacles/village-buildings-v2.png",
+        990,
+        470,
+        112,
+        92,
+        { x: 696, y: 758, width: 493, height: 408 },
+      ),
+      scaledObstacle(
+        "西侧白桦",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        315,
+        470,
+        58,
+        96,
+        { x: 804, y: 95, width: 268, height: 439 },
+      ),
+      scaledObstacle(
+        "东侧树丛",
+        "tree",
+        "ellipse",
+        true,
+        "/assets/obstacles/village-props.png",
+        1230,
+        430,
+        92,
+        94,
+        { x: 1120, y: 162, width: 380, height: 372 },
+      ),
+    ],
+    notes: ["房屋与树木阻挡单位和箭矢", "旧栏只阻挡单位，不会挡箭", "中央共有四个缺口，可分兵包抄或集中突破"],
   },
 };
 

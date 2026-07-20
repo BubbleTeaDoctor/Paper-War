@@ -26,6 +26,7 @@ import {
   rotationHandlePosition,
   segmentIsWalkable,
   slopeSpeedMultiplier,
+  sweptRelativeDistance,
   terrainElevation,
 } from "../app/game/engine";
 
@@ -1629,5 +1630,230 @@ test("小镇满编主帅军团不会因部署失败留在障碍物内", () => {
       stationary.length <= 1,
       `${regiment.id} 有 ${stationary.length}/${survivors.length} 名成员全程卡住`,
     );
+  }
+});
+
+test("新增三张地图拥有独立底图、地形路线与精确碰撞", () => {
+  assert.equal(Object.keys(MAPS).length, 6);
+  assert.equal(MAPS.pinePass.image, "/assets/maps/pine-pass.png");
+  assert.equal(MAPS.doubleBridge.image, "/assets/maps/double-bridge.png");
+  assert.equal(MAPS.ruinField.image, "/assets/maps/ruin-field.png");
+  assert.ok(MAPS.pinePass.hill);
+  assert.ok(MAPS.pinePass.obstacles.length >= 6);
+  assert.ok(MAPS.ruinField.obstacles.length >= 8);
+  assert.equal(MAPS.doubleBridge.bridges?.length, 2);
+  assert.equal(
+    isPointWalkable(
+      MAPS.doubleBridge,
+      { x: 300 * MAP_SCALE, y: 430 * MAP_SCALE },
+      10,
+    ),
+    false,
+  );
+  for (const crossingX of [500, 800, 1140]) {
+    assert.equal(
+      isPointWalkable(
+        MAPS.doubleBridge,
+        { x: crossingX * MAP_SCALE, y: 430 * MAP_SCALE },
+        10,
+      ),
+      true,
+    );
+  }
+});
+
+test("箭矢携带弓兵自身远程伤害与穿甲，不再使用固定穿甲", () => {
+  const engine = new BattleEngine({
+    mapKey: "hill",
+    playerArmy: [armyItem("heroArcher", "ranged-formula-hero")],
+    enemyArmy: [armyItem("swordShield", "ranged-formula-target")],
+    seed: 181,
+    allowEnemyDeployment: false,
+  });
+  const [archers, target] = engine.regiments;
+  const place = (regiment: typeof archers, x: number, y: number) => {
+    const dx = x - regiment.x;
+    const dy = y - regiment.y;
+    regiment.x = x;
+    regiment.y = y;
+    for (const soldier of regiment.soldiers) {
+      soldier.x += dx;
+      soldier.y += dy;
+      soldier.previousX = soldier.x;
+      soldier.previousY = soldier.y;
+    }
+  };
+  place(archers, 800 * MAP_SCALE, 600 * MAP_SCALE);
+  place(target, 800 * MAP_SCALE, 420 * MAP_SCALE);
+  engine.startBattle();
+  for (let index = 0; index < 20 && !engine.projectiles.length; index += 1) {
+    engine.update(1 / 30);
+  }
+  assert.ok(engine.projectiles.length > 0);
+  assert.ok(
+    engine.projectiles.every(
+      (projectile) =>
+        projectile.armorPierce ===
+        UNITS.heroArcher.armorPierce * archers.statMultiplier,
+    ),
+  );
+  assert.ok(
+    engine.projectiles.every(
+      (projectile) =>
+        projectile.damage > UNITS.heroArcher.rangedDamage! * 0.7,
+    ),
+  );
+});
+
+test("三种英雄技能按接敌距离自动发动并改变真实战斗属性", () => {
+  const makeEngine = (
+    heroType: "heroInfantry" | "heroArcher" | "heroCavalry",
+    gap: number,
+  ) => {
+    const engine = new BattleEngine({
+      mapKey: "hill",
+      playerArmy: [armyItem(heroType, `skill-${heroType}`)],
+      enemyArmy: [armyItem("swordShield", `skill-target-${heroType}`)],
+      seed: 182,
+      allowEnemyDeployment: false,
+    });
+    const [hero, target] = engine.regiments;
+    const relocate = (regiment: typeof hero, x: number, y: number) => {
+      const dx = x - regiment.x;
+      const dy = y - regiment.y;
+      regiment.x = x;
+      regiment.y = y;
+      for (const soldier of regiment.soldiers) {
+        soldier.x += dx;
+        soldier.y += dy;
+        soldier.previousX = soldier.x;
+        soldier.previousY = soldier.y;
+      }
+    };
+    relocate(hero, 800 * MAP_SCALE, 620 * MAP_SCALE);
+    relocate(target, 800 * MAP_SCALE, 620 * MAP_SCALE - gap);
+    engine.selectedId = hero.id;
+    engine.startBattle();
+    engine.update(1 / 30);
+    return { engine, hero };
+  };
+
+  const infantry = makeEngine("heroInfantry", 45);
+  const infantryView = infantry.engine.getSelection()!;
+  assert.equal(infantry.hero.skillUses, 1);
+  assert.equal(infantryView.hitChance, 100);
+  assert.equal(
+    infantryView.effectiveArmorPierce,
+    UNITS.heroInfantry.armorPierce * 1.5,
+  );
+
+  const archer = makeEngine("heroArcher", 260);
+  assert.equal(archer.hero.skillUses, 1);
+  assert.ok(archer.engine.getSelection()!.skillActiveRemaining > 14.9);
+
+  const cavalry = makeEngine("heroCavalry", 300);
+  assert.equal(cavalry.hero.skillUses, 1);
+  assert.ok(cavalry.hero.speedNow > UNITS.heroCavalry.speed * 1.5);
+  assert.ok(cavalry.engine.getSelection()!.skillCooldownRemaining > 29.9);
+});
+
+test("骑兵对冲使用整段移动轨迹，双方交叉也会同时触发冲撞", () => {
+  assert.equal(
+    sweptRelativeDistance(
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 0 },
+      { x: 0, y: 0 },
+    ),
+    0,
+  );
+  const engine = new BattleEngine({
+    mapKey: "hill",
+    playerArmy: [armyItem("cavalry", "cross-player")],
+    enemyArmy: [armyItem("cavalry", "cross-enemy")],
+    seed: 183,
+    allowEnemyDeployment: false,
+  });
+  const [player, enemy] = engine.regiments;
+  const playerCavalry = player.soldiers[0];
+  const enemyCavalry = enemy.soldiers[0];
+  playerCavalry.previousX = 700;
+  playerCavalry.previousY = 600;
+  playerCavalry.x = 760;
+  playerCavalry.y = 600;
+  playerCavalry.velocityX = 100;
+  playerCavalry.velocityY = 0;
+  playerCavalry.movingTime = 3.2;
+  playerCavalry.impactReadyUntil = 5;
+  enemyCavalry.previousX = 760;
+  enemyCavalry.previousY = 600;
+  enemyCavalry.x = 700;
+  enemyCavalry.y = 600;
+  enemyCavalry.velocityX = -100;
+  enemyCavalry.velocityY = 0;
+  enemyCavalry.movingTime = 3.2;
+  enemyCavalry.impactReadyUntil = 5;
+  const resolveChargeContacts = (
+    engine as unknown as { resolveChargeContacts: () => void }
+  ).resolveChargeContacts.bind(engine);
+  resolveChargeContacts();
+  assert.ok(player.chargeParticipantIds.includes(playerCavalry.id));
+  assert.ok(enemy.chargeParticipantIds.includes(enemyCavalry.id));
+  assert.ok(engine.impacts.length >= 2);
+});
+
+test("三张新增地图的小型混合军团都能跨越地形并实际交战", () => {
+  for (const mapKey of ["pinePass", "doubleBridge", "ruinField"] as const) {
+    const engine = new BattleEngine({
+      mapKey,
+      playerArmy: [
+        armyItem("swordShield", `${mapKey}-player-front`),
+        armyItem("archer", `${mapKey}-player-archer`),
+      ],
+      enemyArmy: [
+        armyItem("swordShield", `${mapKey}-enemy-front`),
+        armyItem("archer", `${mapKey}-enemy-archer`),
+      ],
+      seed: 184,
+      allowEnemyDeployment: false,
+    });
+    const starts = new Map(
+      engine.regiments.map((regiment) => [
+        regiment.id,
+        { x: regiment.x, y: regiment.y },
+      ]),
+    );
+    engine.startBattle();
+    for (
+      let index = 0;
+      index < 30 * 55 && engine.phase === "battle";
+      index += 1
+    ) {
+      engine.update(1 / 30);
+    }
+    for (const team of ["player", "enemy"] as const) {
+      const teamRegiments = engine.regiments.filter(
+        (regiment) => regiment.team === team,
+      );
+      assert.ok(
+        teamRegiments.some(
+          (regiment) =>
+            Math.hypot(
+              regiment.x - starts.get(regiment.id)!.x,
+              regiment.y - starts.get(regiment.id)!.y,
+            ) > 90,
+        ),
+        `${mapKey} 的 ${team} 没有离开部署区`,
+      );
+      assert.ok(
+        teamRegiments
+          .flatMap((regiment) => regiment.soldiers)
+          .some(
+            (soldier) =>
+              soldier.attackAttempts > 0 || soldier.shotsFired > 0,
+          ),
+        `${mapKey} 的 ${team} 没有任何士兵实际攻击`,
+      );
+    }
   }
 });

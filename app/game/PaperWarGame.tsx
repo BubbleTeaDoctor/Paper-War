@@ -89,10 +89,10 @@ function BattlePowerComparison({
 const CAMPAIGN_MAPS: MapKey[] = [
   "hill",
   "river",
+  "pinePass",
   "village",
-  "hill",
-  "village",
-  "river",
+  "doubleBridge",
+  "ruinField",
   "hill",
   "village",
 ];
@@ -133,15 +133,46 @@ function StatPill({
   label,
   value,
   tone,
+  help,
 }: {
   label: string;
   value: string | number;
   tone?: "red" | "blue" | "gold";
+  help?: string;
 }) {
   return (
-    <span className={`stat-pill ${tone ? `stat-pill--${tone}` : ""}`}>
+    <span
+      className={`stat-pill ${tone ? `stat-pill--${tone}` : ""} ${
+        help ? "stat-help" : ""
+      }`}
+      tabIndex={help ? 0 : undefined}
+    >
       <small>{label}</small>
       <strong>{value}</strong>
+      {help ? (
+        <span className="stat-tooltip" role="tooltip">
+          {help}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function SelectionStat({
+  label,
+  value,
+  help,
+}: {
+  label: string;
+  value: string | number;
+  help: string;
+}) {
+  return (
+    <span className="stat-help" tabIndex={0}>
+      {label} <b>{value}</b>
+      <span className="stat-tooltip" role="tooltip">
+        {help}
+      </span>
     </span>
   );
 }
@@ -176,19 +207,73 @@ function UnitCard({
       {!compact && (
         <>
           <div className="stat-grid">
-            <StatPill label="生命" value={unit.health} />
-            <StatPill label="护甲" value={unit.armor} />
-            <StatPill label="命中" value={`${unit.accuracy}%`} />
-            <StatPill label="伤害" value={unit.meleeDamage} />
-            <StatPill label="穿甲" value={unit.armorPierce} />
-            <StatPill label="速度" value={unit.speed} />
-            <StatPill label="士气" value={unit.morale} />
-            <StatPill label="碰撞" value={unit.collisionRadius} />
-            {unit.range ? <StatPill label="射程" value={unit.range} tone="blue" /> : null}
+            <StatPill
+              label="生命"
+              value={unit.health}
+              help="每名普通士兵的基础生命。降到 0 时该士兵阵亡；主帅会再乘专属生命倍率。"
+            />
+            <StatPill
+              label="护甲"
+              value={unit.armor}
+              help="有效护甲=max(0，护甲−敌方穿甲)；减伤后伤害=原始伤害×100÷(有效护甲+100)。"
+            />
+            <StatPill
+              label="命中"
+              value={`${unit.accuracy}%`}
+              help="最终命中=clamp(命中×属性倍率×体力倍率−目标闪避+侧击/高地修正，25%，95%)。剑术期间固定 100%。"
+            />
+            <StatPill
+              label="近伤"
+              value={unit.meleeDamage}
+              help="近战原始伤害=近伤×强化×体力×兵种克制×高地；之后再结算护甲、穿甲和正面盾牌。"
+            />
+            <StatPill
+              label="穿甲"
+              value={unit.armorPierce}
+              help="近战与箭矢都会先用此数值削减目标护甲：有效护甲=max(0，目标护甲−穿甲)。"
+            />
+            <StatPill
+              label="速度"
+              value={unit.speed}
+              help="基础每秒移动距离；会受到体力、上坡、浅滩、追击与技能倍率影响。"
+            />
+            <StatPill
+              label="士气"
+              value={unit.morale}
+              help="军团士气上限。主要随阵亡下降，骑兵冲击与包夹会额外打击；战胜敌军和休息会恢复。"
+            />
+            <StatPill
+              label="碰撞"
+              value={unit.collisionRadius}
+              help="士兵纸牌的物理半径；用于地形寻路、单位分离和冲锋接触判定。"
+            />
+            {unit.range ? (
+              <StatPill
+                label="射程"
+                value={unit.range}
+                tone="blue"
+                help="基础有效射程；站在本方独占的高地时提高 30%。超出射程不会发箭。"
+              />
+            ) : null}
             {unit.rangedDamage ? (
-              <StatPill label="远伤" value={unit.rangedDamage} tone="blue" />
+              <StatPill
+                label="远伤"
+                value={unit.rangedDamage}
+                tone="blue"
+                help="每支命中箭矢的基础伤害；会乘强化、体力、高地与主帅倍率，再用本兵种穿甲结算目标护甲和正面盾牌。"
+              />
             ) : null}
           </div>
+          {unit.heroSkill ? (
+            <div className="hero-skill-card">
+              <b>{unit.heroSkill.name}</b>
+              <span>
+                {unit.heroSkill.effect} · 持续 {unit.heroSkill.duration} 秒 · CD{" "}
+                {unit.heroSkill.cooldown} 秒
+              </span>
+              <small>{unit.heroSkill.trigger}</small>
+            </div>
+          ) : null}
           <p className="ai-copy">
             <span>AI</span>
             {unit.ai}
@@ -325,43 +410,125 @@ function SelectionPanel({ selection }: { selection?: SelectionView }) {
         </div>
       </div>
       <div className="selection-stats">
-        <span>护甲 <b>{definition.armor}</b></span>
-        <span>命中 <b>{selection.hitChance}%</b></span>
-        <span>近伤 <b>{definition.meleeDamage}</b></span>
-        <span>穿甲 <b>{definition.armorPierce}</b></span>
-        <span>碰撞半径 <b>{definition.collisionRadius}</b></span>
-        <span>当前速度 <b>{Math.round(regiment.speedNow)}</b></span>
-        <span>质量 <b>{definition.mass.toFixed(2)}</b></span>
-        {definition.range ? <span>有效射程 <b>{Math.round(selection.effectiveRange)}</b></span> : null}
+        <SelectionStat
+          label="护甲"
+          value={definition.armor}
+          help="有效护甲=max(0，护甲×属性倍率−敌方穿甲)；实际伤害=原始伤害×100÷(有效护甲+100)。"
+        />
+        <SelectionStat
+          label="当前命中"
+          value={`${selection.hitChance}%`}
+          help="当前命中已计入目标闪避、体力、敌我属性倍率和高地。普通结果限制在 25%—95%；剑术期间固定 100%。"
+        />
+        <SelectionStat
+          label="当前近伤"
+          value={Math.round(selection.effectiveMeleeDamage)}
+          help="当前每次近战的原始伤害，已计入伤害强化、敌我属性倍率与平均体力；命中后还会结算克制、护甲、盾牌和高地。"
+        />
+        <SelectionStat
+          label="当前穿甲"
+          value={selection.effectiveArmorPierce.toFixed(1)}
+          help="命中时直接从目标护甲中扣除。步兵英雄剑术期间在最终穿甲上再提高 50%；箭矢也使用弓兵自身穿甲。"
+        />
+        {definition.rangedDamage ? (
+          <SelectionStat
+            label="当前远伤"
+            value={Math.round(selection.effectiveRangedDamage)}
+            help="每支命中箭矢的当前原始伤害，已计入强化、属性倍率与体力；落地时再结算当前穿甲、目标护甲和正面盾牌。"
+          />
+        ) : null}
+        <SelectionStat
+          label="碰撞半径"
+          value={definition.collisionRadius}
+          help="纸牌实际参与地形、士兵分离与冲锋触碰判定的半径。冲锋使用整段移动轨迹检测，快速交叉也会触发。"
+        />
+        <SelectionStat
+          label="当前速度"
+          value={Math.round(regiment.speedNow)}
+          help="当前军团中心速度，已经计入体力、坡度、浅滩、AI 移动倍率和英雄技能。"
+        />
+        <SelectionStat
+          label="质量"
+          value={definition.mass.toFixed(2)}
+          help="冲击力=质量×双方相对速度。双方迎面冲锋时相对速度更高，同向追击时显著降低。"
+        />
+        {definition.range ? (
+          <SelectionStat
+            label="有效射程"
+            value={Math.round(selection.effectiveRange)}
+            help="基础射程加当前地形修正。处于高地且目标不在同一高地时，弓兵有效射程提高 30%。"
+          />
+        ) : null}
         {definition.ammo ? (
-          <span>
-            剩余箭矢{" "}
-            <b>
-              {regiment.ammo}/{definition.ammo * definition.soldiers}
-            </b>
-          </span>
+          <SelectionStat
+            label="剩余箭矢"
+            value={`${regiment.ammo}/${definition.ammo * definition.soldiers}`}
+            help="每名弓兵独立携带 40 支箭。个人弹药耗尽或无法脱离近敌时，该士兵会改用较弱近战武器。"
+          />
         ) : null}
         {!definition.range ? (
           <>
-            <span>相对速度 <b>{Math.round(selection.impactRelativeSpeed)}</b></span>
-            <span>当前冲击力 <b>{Math.round(selection.impactForce)}</b></span>
-            <span>冲锋伤害 <b>{Math.round(selection.impactDamage)}</b></span>
-            <span>蓄势完成 <b>{selection.impactReady}/{selection.alive}</b></span>
+            <SelectionStat
+              label="相对速度"
+              value={Math.round(selection.impactRelativeSpeed)}
+              help="相对速度=攻击者速度向量−目标速度向量的长度；迎面更高，同向更低。"
+            />
+            <SelectionStat
+              label="当前冲击力"
+              value={Math.round(selection.impactForce)}
+              help="冲击力=质量×相对速度；超过目标稳定值时会击倒并冲散。"
+            />
+            <SelectionStat
+              label="冲锋伤害"
+              value={Math.round(selection.impactDamage)}
+              help="冲锋伤害=兵种冲锋值×速度比例+冲击力×0.12；骑兵再获得 60×速度比例，最后结算护甲与高地。"
+            />
+            <SelectionStat
+              label="蓄势完成"
+              value={`${selection.impactReady}/${selection.alive}`}
+              help="连续移动满 3 秒且体力不低于 55%即可蓄势；骑兵冲锋期间触碰敌人便立刻结算冲撞。"
+            />
           </>
         ) : null}
         {definition.baseType === "cavalry" ? (
           <>
-            <span>
-              本轮冲击{" "}
-              <b>
-                {regiment.chargeParticipantIds.length}/
-                {Math.max(1, Math.ceil(selection.alive * 0.75))}
-              </b>
-            </span>
-            <span>完成冲锋 <b>{regiment.chargeCycles}</b></span>
+            <SelectionStat
+              label="本轮冲击"
+              value={`${regiment.chargeParticipantIds.length}/${Math.max(
+                1,
+                Math.ceil(selection.alive * 0.75),
+              )}`}
+              help="至少 3/4 的存活骑兵各自打出冲撞后，军团才会考虑凿穿或拉开重整。"
+            />
+            <SelectionStat
+              label="完成冲锋"
+              value={regiment.chargeCycles}
+              help="已完成的集体冲锋轮数；脱离、恢复体力并重新蓄势后可再次冲锋。"
+            />
           </>
         ) : null}
       </div>
+      {definition.heroSkill ? (
+        <div
+          className={`hero-skill-status ${
+            selection.skillActiveRemaining > 0 ? "is-active" : ""
+          }`}
+        >
+          <div>
+            <small>自动技能</small>
+            <strong>{definition.heroSkill.name}</strong>
+          </div>
+          <b>
+            {selection.skillActiveRemaining > 0
+              ? `生效 ${Math.ceil(selection.skillActiveRemaining)} 秒`
+              : selection.skillCooldownRemaining > 0
+                ? `冷却 ${Math.ceil(selection.skillCooldownRemaining)} 秒`
+                : "就绪"}
+          </b>
+          <span>{definition.heroSkill.effect}</span>
+          <em>{definition.heroSkill.trigger}</em>
+        </div>
+      ) : null}
       <div className={`terrain-effect terrain-effect--${selection.terrainTone}`}>
         <small>当前地形</small>
         <strong>{selection.terrainName}</strong>
@@ -681,7 +848,7 @@ export default function PaperWarGame() {
             </div>
             <div className="menu-features">
               <span>五类兵种</span>
-              <span>三张地形图</span>
+              <span>六张地形图</span>
               <span>纯自动战斗</span>
               <span>实时弹道检视</span>
             </div>

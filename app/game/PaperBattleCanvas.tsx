@@ -66,6 +66,14 @@ function distance(a: { x: number; y: number }, b: { x: number; y: number }) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+function bridgeRects(map: (typeof MAPS)[MapKey]) {
+  return [...(map.bridge ? [map.bridge] : []), ...(map.bridges ?? [])];
+}
+
+function fordRects(map: (typeof MAPS)[MapKey]) {
+  return [...(map.ford ? [map.ford] : []), ...(map.fords ?? [])];
+}
+
 function drawRoundedRect(
   context: CanvasRenderingContext2D,
   x: number,
@@ -267,36 +275,36 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             map.water.height,
           );
         }
-        if (map.bridge) {
+        for (const bridge of bridgeRects(map)) {
           context.fillStyle = "rgba(229, 187, 89, .24)";
           context.strokeStyle = "#89621d";
           context.fillRect(
-            map.bridge.x,
-            map.bridge.y,
-            map.bridge.width,
-            map.bridge.height,
+            bridge.x,
+            bridge.y,
+            bridge.width,
+            bridge.height,
           );
           context.strokeRect(
-            map.bridge.x,
-            map.bridge.y,
-            map.bridge.width,
-            map.bridge.height,
+            bridge.x,
+            bridge.y,
+            bridge.width,
+            bridge.height,
           );
         }
-        if (map.ford) {
+        for (const ford of fordRects(map)) {
           context.fillStyle = "rgba(118, 197, 211, .24)";
           context.strokeStyle = "#3e7881";
           context.fillRect(
-            map.ford.x,
-            map.ford.y,
-            map.ford.width,
-            map.ford.height,
+            ford.x,
+            ford.y,
+            ford.width,
+            ford.height,
           );
           context.strokeRect(
-            map.ford.x,
-            map.ford.y,
-            map.ford.width,
-            map.ford.height,
+            ford.x,
+            ford.y,
+            ford.width,
+            ford.height,
           );
         }
         if (map.hill) {
@@ -360,19 +368,19 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             map.hill.y - map.hill.radiusY + 34,
           );
         }
-        if (map.ford) {
+        for (const ford of fordRects(map)) {
           context.fillStyle = "rgba(41, 132, 158, .08)";
           context.fillRect(
-            map.ford.x,
-            map.ford.y,
-            map.ford.width,
-            map.ford.height,
+            ford.x,
+            ford.y,
+            ford.width,
+            ford.height,
           );
           context.fillStyle = "rgba(34, 91, 107, .82)";
           context.fillText(
             "浅滩 · 移速 ↓",
-            map.ford.x + map.ford.width / 2,
-            map.ford.y + 38,
+            ford.x + ford.width / 2,
+            ford.y + 38,
           );
         }
         context.restore();
@@ -580,9 +588,15 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           const survivors = regiment.soldiers.filter((soldier) => soldier.alive);
           if (!survivors.length) continue;
           const moraleRatio = regiment.morale / regiment.maxMorale;
+          const heroSkill = UNITS[regiment.type].heroSkill;
           let text = "";
           let color = "#8b5f24";
-          if (regiment.heroFrenzy) {
+          if (heroSkill && regiment.skillActiveUntil > engine.elapsed) {
+            text = `${heroSkill.name}！${Math.ceil(
+              regiment.skillActiveUntil - engine.elapsed,
+            )} 秒`;
+            color = "#9a5b13";
+          } else if (regiment.heroFrenzy) {
             text = "主帅阵亡 · 亲卫狂暴！";
             color = "#a52f24";
           } else if (regiment.mode === "败退") {

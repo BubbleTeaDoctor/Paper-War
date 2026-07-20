@@ -40,6 +40,8 @@ export interface Soldier {
   team: Team;
   x: number;
   y: number;
+  previousX: number;
+  previousY: number;
   facing: number;
   hp: number;
   maxHp: number;
@@ -52,6 +54,7 @@ export interface Soldier {
   movingTime: number;
   impactReadyUntil: number;
   impactSpeed: number;
+  chargeHitIds: number[];
   knockedUntil: number;
   knockdownStarted: number;
   knockbackX: number;
@@ -104,6 +107,9 @@ export interface Regiment {
   routeLane: number;
   chargeCycles: number;
   heroFrenzy: boolean;
+  skillActiveUntil: number;
+  skillReadyAt: number;
+  skillUses: number;
   chargeParticipantIds: number[];
   chargeResolved: boolean;
   breakthroughUntil: number;
@@ -137,6 +143,7 @@ export interface Projectile {
   vy: number;
   ttl: number;
   damage: number;
+  armorPierce: number;
   hit: boolean;
 }
 
@@ -186,6 +193,11 @@ export interface SelectionView {
   impactForce: number;
   impactDamage: number;
   rallyProtectionRemaining: number;
+  effectiveMeleeDamage: number;
+  effectiveRangedDamage: number;
+  effectiveArmorPierce: number;
+  skillActiveRemaining: number;
+  skillCooldownRemaining: number;
 }
 
 export interface BattleResult {
@@ -253,6 +265,14 @@ function pointInRect(point: Point, rect: { x: number; y: number; width: number; 
     point.y >= rect.y &&
     point.y <= rect.y + rect.height
   );
+}
+
+function bridgeRects(map: MapDefinition) {
+  return [...(map.bridge ? [map.bridge] : []), ...(map.bridges ?? [])];
+}
+
+function fordRects(map: MapDefinition) {
+  return [...(map.ford ? [map.ford] : []), ...(map.fords ?? [])];
 }
 
 function pointInEllipse(
@@ -550,6 +570,26 @@ export function calculatedRelativeSpeed(
   );
 }
 
+export function sweptRelativeDistance(
+  attackerStart: Point,
+  attackerEnd: Point,
+  defenderStart: Point,
+  defenderEnd: Point,
+) {
+  const startX = attackerStart.x - defenderStart.x;
+  const startY = attackerStart.y - defenderStart.y;
+  const deltaX =
+    attackerEnd.x - attackerStart.x - (defenderEnd.x - defenderStart.x);
+  const deltaY =
+    attackerEnd.y - attackerStart.y - (defenderEnd.y - defenderStart.y);
+  const lengthSquared = deltaX * deltaX + deltaY * deltaY;
+  const ratio =
+    lengthSquared > 0.0001
+      ? clamp(-(startX * deltaX + startY * deltaY) / lengthSquared, 0, 1)
+      : 0;
+  return Math.hypot(startX + deltaX * ratio, startY + deltaY * ratio);
+}
+
 export function terrainElevation(map: MapDefinition, point: Point) {
   if (!map.hill) return 0;
   const dx = (point.x - map.hill.x) / map.hill.radiusX;
@@ -612,8 +652,8 @@ export function isPointWalkable(
   }
   if (map.water && pointInRect(point, map.water)) {
     const crossing =
-      (map.bridge && pointInRect(point, map.bridge)) ||
-      (map.ford && pointInRect(point, map.ford));
+      bridgeRects(map).some((bridge) => pointInRect(point, bridge)) ||
+      fordRects(map).some((ford) => pointInRect(point, ford));
     if (!crossing) return false;
   }
   return true;
@@ -878,6 +918,9 @@ function createRegiments(
       routeLane: 790 * MAP_SCALE,
       chargeCycles: 0,
       heroFrenzy: false,
+      skillActiveUntil: 0,
+      skillReadyAt: 0,
+      skillUses: 0,
       chargeParticipantIds: [],
       chargeResolved: false,
       breakthroughUntil: 0,
@@ -914,6 +957,8 @@ function createRegiments(
           team,
           x: slot.x,
           y: slot.y,
+          previousX: slot.x,
+          previousY: slot.y,
           facing,
           hp: maxHp,
           maxHp,
@@ -926,6 +971,7 @@ function createRegiments(
           movingTime: 0,
           impactReadyUntil: 0,
           impactSpeed: 0,
+          chargeHitIds: [],
           knockedUntil: 0,
           knockdownStarted: 0,
           knockbackX: 0,
@@ -990,7 +1036,9 @@ export class BattleEngine {
       })),
       water: sourceMap.water ? { ...sourceMap.water } : undefined,
       bridge: sourceMap.bridge ? { ...sourceMap.bridge } : undefined,
+      bridges: sourceMap.bridges?.map((bridge) => ({ ...bridge })),
       ford: sourceMap.ford ? { ...sourceMap.ford } : undefined,
+      fords: sourceMap.fords?.map((ford) => ({ ...ford })),
       hill: sourceMap.hill ? { ...sourceMap.hill } : undefined,
       notes: [...sourceMap.notes],
     };
@@ -1042,6 +1090,8 @@ export class BattleEngine {
       }
     }
     for (const soldier of this.soldiers) {
+      soldier.previousX = soldier.x;
+      soldier.previousY = soldier.y;
       soldier.attackPulse = Math.max(0, soldier.attackPulse - dt * 3.4);
       soldier.hitPulse = Math.max(0, soldier.hitPulse - dt * 2.6);
       this.updateKnockdown(soldier, dt);
@@ -1057,6 +1107,7 @@ export class BattleEngine {
     for (const regiment of this.regiments) {
       this.updateStamina(regiment, dt);
     }
+    this.resolveChargeContacts();
     this.resolveSoldierCollisions();
     for (const regiment of this.regiments) {
       this.recenterFormation(regiment, dt);
@@ -1100,6 +1151,7 @@ export class BattleEngine {
         soldier.movingTime = 0;
         soldier.impactReadyUntil = 0;
         soldier.impactSpeed = 0;
+        soldier.chargeHitIds = [];
       }
     }
   }
@@ -1182,6 +1234,58 @@ export class BattleEngine {
     );
   }
 
+  private heroSkillActive(regiment: Regiment) {
+    return Boolean(
+      UNITS[regiment.type].heroSkill &&
+        regiment.skillActiveUntil > this.elapsed,
+    );
+  }
+
+  private heroAttackIntervalMultiplier(regiment: Regiment) {
+    return regiment.type === "heroArcher" && this.heroSkillActive(regiment)
+      ? 0.5
+      : 1;
+  }
+
+  private heroMovementMultiplier(regiment: Regiment) {
+    return regiment.type === "heroCavalry" && this.heroSkillActive(regiment)
+      ? 1.6
+      : 1;
+  }
+
+  private tryActivateHeroSkill(
+    regiment: Regiment,
+    target: Regiment,
+    contactDistance: number,
+    targetDistance: number,
+  ) {
+    const definition = UNITS[regiment.type];
+    const skill = definition.heroSkill;
+    if (
+      !skill ||
+      this.heroSkillActive(regiment) ||
+      this.elapsed < regiment.skillReadyAt
+    ) {
+      return;
+    }
+    const shouldActivate =
+      regiment.type === "heroCavalry"
+        ? targetDistance <= regimentStats(regiment).speed * 4
+        : regiment.type === "heroArcher"
+          ? targetDistance <= this.effectiveRange(regiment) &&
+            this.hasLineOfSight(regiment, target)
+          : contactDistance <=
+            definition.reach + UNITS[target.type].collisionRadius + 28;
+    if (!shouldActivate) return;
+
+    regiment.skillActiveUntil = this.elapsed + skill.duration;
+    regiment.skillReadyAt = this.elapsed + skill.cooldown;
+    regiment.skillUses += 1;
+    if (regiment.type === "heroArcher") {
+      regiment.shotTimer *= 0.5;
+    }
+  }
+
   private updateRegiment(regiment: Regiment, dt: number) {
     const survivors = this.survivingSoldiers(regiment);
     if (!survivors.length) {
@@ -1246,6 +1350,12 @@ export class BattleEngine {
     const targetPoint = this.targetPointFor(regiment, target);
     const targetDistance = distance(regiment, targetPoint);
     regiment.desiredFacing = angleTo(regiment, targetPoint);
+    this.tryActivateHeroSkill(
+      regiment,
+      target,
+      contactDistance,
+      targetDistance,
+    );
 
     if (
       (target.mode === "溃逃" || target.mode === "败退") &&
@@ -1317,6 +1427,7 @@ export class BattleEngine {
       soldier.movingTime = 0;
       soldier.impactReadyUntil = 0;
       soldier.impactSpeed = 0;
+      soldier.chargeHitIds = [];
     }
 
     const enemies = this.activeRegiments(
@@ -1366,6 +1477,7 @@ export class BattleEngine {
       soldier.movingTime = 0;
       soldier.impactReadyUntil = 0;
       soldier.impactSpeed = 0;
+      soldier.chargeHitIds = [];
       soldier.velocityX = 0;
       soldier.velocityY = 0;
       soldier.path = [];
@@ -1666,7 +1778,10 @@ export class BattleEngine {
       ) {
         const fired = this.fireVolley(regiment, firingTarget, -15, 0.85);
         if (fired > 0) {
-          regiment.shotTimer = (definition.reload ?? 2.25) * 1.28;
+          regiment.shotTimer =
+            (definition.reload ?? 2.25) *
+            1.28 *
+            this.heroAttackIntervalMultiplier(regiment);
         }
       }
       return;
@@ -1684,7 +1799,9 @@ export class BattleEngine {
       if (regiment.shotTimer <= 0 && regiment.ammo > 0) {
         const fired = this.fireVolley(regiment, target);
         if (fired > 0) {
-          regiment.shotTimer = definition.reload ?? 2.25;
+          regiment.shotTimer =
+            (definition.reload ?? 2.25) *
+            this.heroAttackIntervalMultiplier(regiment);
         }
       }
       return;
@@ -1744,6 +1861,7 @@ export class BattleEngine {
         soldier.movingTime = 0;
         soldier.impactReadyUntil = 0;
         soldier.impactSpeed = 0;
+        soldier.chargeHitIds = [];
       }
     }
     const livingCavalry = this.livingSoldiers(regiment);
@@ -1810,8 +1928,9 @@ export class BattleEngine {
 
   private terrainSpeed(point: Point, type: UnitKey, destination?: Point) {
     let modifier = 1;
-    if (this.map.ford && pointInRect(point, this.map.ford)) modifier *= 0.55;
-    if (isCavalryType(type) && this.map.ford && pointInRect(point, this.map.ford)) {
+    const onFord = fordRects(this.map).some((ford) => pointInRect(point, ford));
+    if (onFord) modifier *= 0.55;
+    if (isCavalryType(type) && onFord) {
       modifier *= 0.78;
     }
     if (destination) {
@@ -1878,6 +1997,7 @@ export class BattleEngine {
       speedMultiplier *
       terrain *
       fatigue *
+      this.heroMovementMultiplier(regiment) *
       (regiment.heroFrenzy ? 1.32 : 1);
     const move = Math.min(distance(regiment, waypoint), speed * dt);
     const next = {
@@ -2153,6 +2273,7 @@ export class BattleEngine {
       if (soldier.knockedUntil > this.elapsed) {
         soldier.movingTime = 0;
         soldier.impactReadyUntil = 0;
+        soldier.chargeHitIds = [];
         continue;
       }
       const slot = slotPosition(regiment, index);
@@ -2180,7 +2301,10 @@ export class BattleEngine {
         soldier.facing = angleTo(soldier, nearest);
         if (soldier.attackTimer <= 0) {
           this.meleeAttack(regiment, soldier, targetRegiment, nearest);
-          soldier.attackTimer = stats.attackInterval * this.random.between(0.82, 1.15);
+          soldier.attackTimer =
+            stats.attackInterval *
+            this.heroAttackIntervalMultiplier(regiment) *
+            this.random.between(0.82, 1.15);
           soldier.stamina = Math.max(
             0,
             soldier.stamina - 4.5 * STAMINA_DRAIN_MULTIPLIER,
@@ -2325,6 +2449,7 @@ export class BattleEngine {
         distance(soldier, waypoint),
         stats.speed *
           fatigueSpeedMultiplier(soldier) *
+          this.heroMovementMultiplier(regiment) *
           (regiment.heroFrenzy && !soldier.isCommander ? 1.32 : 1) *
           this.terrainSpeed(soldier, regiment.type, terrainProbe) *
           catchUpMultiplier *
@@ -2389,6 +2514,7 @@ export class BattleEngine {
       } else if (soldier.impactReadyUntil <= this.elapsed) {
         soldier.movingTime = 0;
         soldier.impactSpeed = 0;
+        soldier.chargeHitIds = [];
       }
       soldier.facing = regiment.facing;
     }
@@ -2423,33 +2549,13 @@ export class BattleEngine {
       hasChargeStamina(attacker) &&
       attacker.movingTime >= 3 &&
       attacker.impactReadyUntil >= this.elapsed &&
-      (!isCavalryType(attackerRegiment.type) ||
-        !attackerRegiment.chargeParticipantIds.includes(attacker.id));
+      attacker.chargeHitIds.length === 0;
     if (hasImpact) {
-      const impactSpeed = calculatedRelativeSpeed(
-        { x: attacker.velocityX, y: attacker.velocityY },
-        { x: defender.velocityX, y: defender.velocityY },
-      );
-      const force = calculatedImpactForce(
-        attackDefinition.mass * (attacker.isCommander ? 1.2 : 1),
-        impactSpeed,
-      );
-      attacker.stamina = Math.max(
-        0,
-        attacker.stamina -
-          (isCavalryType(attackerRegiment.type) ? 25 : 18) *
-            STAMINA_DRAIN_MULTIPLIER,
-      );
-      attacker.movingTime = 0;
-      attacker.impactReadyUntil = 0;
-      attacker.impactSpeed = 0;
-      this.applyChargeImpact(
+      this.triggerChargeImpact(
         attackerRegiment,
         attacker,
         defenderRegiment,
         defender,
-        force,
-        impactSpeed,
       );
       if (!defender.alive) return;
     }
@@ -2457,14 +2563,19 @@ export class BattleEngine {
     const frontDifference = Math.abs(normalizeAngle(incomingAngle - defender.facing));
     const frontal = frontDifference < Math.PI / 3;
     const flank = frontDifference > (Math.PI * 2) / 3;
-    const hit = calculatedHitChance(
-      attackDefinition.accuracy *
-        attackerRegiment.statMultiplier *
-        fatigueCombatMultiplier(attacker) +
-        (attacker.isCommander ? 12 : 0),
-      defendDefinition.evasion * defenderRegiment.statMultiplier,
-      flank ? 12 : 0,
-    );
+    const swordSkillActive =
+      attackerRegiment.type === "heroInfantry" &&
+      this.heroSkillActive(attackerRegiment);
+    const hit = swordSkillActive
+      ? 100
+      : calculatedHitChance(
+          attackDefinition.accuracy *
+            attackerRegiment.statMultiplier *
+            fatigueCombatMultiplier(attacker) +
+            (attacker.isCommander ? 12 : 0),
+          defendDefinition.evasion * defenderRegiment.statMultiplier,
+          flank ? 12 : 0,
+        );
     if (this.random.next() * 100 > hit) return;
 
     let damage =
@@ -2477,7 +2588,9 @@ export class BattleEngine {
               ? 1.5
               : 1),
         defendDefinition.armor * defenderRegiment.statMultiplier,
-        attackDefinition.armorPierce * attackerRegiment.statMultiplier,
+        attackDefinition.armorPierce *
+          attackerRegiment.statMultiplier *
+          (swordSkillActive ? 1.5 : 1),
       ) *
       matchupMultiplier(
         attackerRegiment.type,
@@ -2491,6 +2604,48 @@ export class BattleEngine {
       defenderRegiment,
     );
     this.applyDamage(defenderRegiment, defender, damage, attackerRegiment, attacker);
+  }
+
+  private triggerChargeImpact(
+    attackerRegiment: Regiment,
+    attacker: Soldier,
+    defenderRegiment: Regiment,
+    defender: Soldier,
+  ) {
+    if (attacker.chargeHitIds.length > 0) return false;
+    const attackDefinition = UNITS[attackerRegiment.type];
+    const firstImpact = attacker.chargeHitIds.length === 0;
+    attacker.chargeHitIds.push(defender.id);
+    const impactSpeed = calculatedRelativeSpeed(
+      { x: attacker.velocityX, y: attacker.velocityY },
+      { x: defender.velocityX, y: defender.velocityY },
+    );
+    const force = calculatedImpactForce(
+      attackDefinition.mass * (attacker.isCommander ? 1.2 : 1),
+      impactSpeed,
+    );
+    if (firstImpact) {
+      attacker.stamina = Math.max(
+        0,
+        attacker.stamina -
+          (isCavalryType(attackerRegiment.type) ? 25 : 18) *
+            STAMINA_DRAIN_MULTIPLIER,
+      );
+    }
+    if (!isCavalryType(attackerRegiment.type)) {
+      attacker.movingTime = 0;
+      attacker.impactReadyUntil = 0;
+      attacker.impactSpeed = 0;
+    }
+    this.applyChargeImpact(
+      attackerRegiment,
+      attacker,
+      defenderRegiment,
+      defender,
+      force,
+      impactSpeed,
+    );
+    return true;
   }
 
   private applyChargeImpact(
@@ -2561,6 +2716,7 @@ export class BattleEngine {
       defender.movingTime = 0;
       defender.impactReadyUntil = 0;
       defender.impactSpeed = 0;
+      defender.chargeHitIds = [];
     }
     if (isCavalryType(attackerRegiment.type)) {
       this.registerCavalryChargeImpact(
@@ -2747,6 +2903,7 @@ export class BattleEngine {
     soldier.movingTime = 0;
     soldier.impactReadyUntil = 0;
     soldier.impactSpeed = 0;
+    soldier.chargeHitIds = [];
     soldier.knockbackX = 0;
     soldier.knockbackY = 0;
     soldier.velocityX = 0;
@@ -2866,6 +3023,8 @@ export class BattleEngine {
               : 1) *
           damageMultiplier *
           this.elevationDamageMultiplier(regiment, target),
+        armorPierce:
+          definition.armorPierce * regiment.statMultiplier,
         hit:
           this.random.next() * 100 <=
           calculatedHitChance(
@@ -2907,7 +3066,7 @@ export class BattleEngine {
           let damage = damageAfterArmor(
             projectile.damage,
             definition.armor * regiment.statMultiplier,
-            4,
+            projectile.armorPierce,
           );
           if (frontal && definition.shield > 0) {
             damage *= 1 - definition.shield / 100;
@@ -2994,6 +3153,79 @@ export class BattleEngine {
         this.preRoutMoraleFloor(regiment, living),
       );
       regiment.morale = Math.max(0, regiment.morale);
+    }
+  }
+
+  private resolveChargeContacts() {
+    const regimentById = new Map(
+      this.regiments.map((regiment) => [regiment.id, regiment]),
+    );
+    const charging = this.soldiers.filter((soldier) => {
+      const regiment = regimentById.get(soldier.regimentId);
+      return Boolean(
+        regiment &&
+          isCavalryType(regiment.type) &&
+          !regiment.chargeResolved &&
+          soldier.alive &&
+          !soldier.routed &&
+          soldier.knockedUntil <= this.elapsed &&
+          hasChargeStamina(soldier) &&
+          soldier.movingTime >= 3 &&
+          soldier.impactReadyUntil >= this.elapsed &&
+          soldier.chargeHitIds.length === 0,
+      );
+    });
+    const possibleTargets = this.soldiers.filter(
+      (soldier) => soldier.alive && !soldier.routed,
+    );
+    const contacts: Array<{
+      attackerRegiment: Regiment;
+      attacker: Soldier;
+      defenderRegiment: Regiment;
+      defender: Soldier;
+    }> = [];
+
+    for (const attacker of charging) {
+      const attackerRegiment = regimentById.get(attacker.regimentId)!;
+      const attackerRadius = UNITS[attackerRegiment.type].collisionRadius;
+      for (const defender of possibleTargets) {
+        if (
+          defender.team === attacker.team
+        ) {
+          continue;
+        }
+        const defenderRegiment = regimentById.get(defender.regimentId);
+        if (!defenderRegiment) continue;
+        const contactRadius =
+          (attackerRadius + UNITS[defenderRegiment.type].collisionRadius) *
+          1.05;
+        const contactDistance = sweptRelativeDistance(
+          { x: attacker.previousX, y: attacker.previousY },
+          attacker,
+          { x: defender.previousX, y: defender.previousY },
+          defender,
+        );
+        if (contactDistance > contactRadius) continue;
+        contacts.push({
+          attackerRegiment,
+          attacker,
+          defenderRegiment,
+          defender,
+        });
+      }
+    }
+
+    for (const contact of contacts) {
+      if (!contact.defender.alive) continue;
+      contact.attacker.attackPulse = 1;
+      contact.attacker.attackAttempts += 1;
+      contact.attacker.lastAttackAt = this.elapsed;
+      this.triggerChargeImpact(
+        contact.attackerRegiment,
+        contact.attacker,
+        contact.defenderRegiment,
+        contact.defender,
+      );
     }
   }
 
@@ -3145,14 +3377,14 @@ export class BattleEngine {
   }
 
   terrainStatus(regiment: Regiment) {
-    if (this.map.bridge && pointInRect(regiment, this.map.bridge)) {
+    if (bridgeRects(this.map).some((bridge) => pointInRect(regiment, bridge))) {
       return {
-        name: "石桥",
+        name: "桥面",
         detail: "正常移速 · 狭窄通道会压缩阵型",
         tone: "neutral" as const,
       };
     }
-    if (this.map.ford && pointInRect(regiment, this.map.ford)) {
+    if (fordRects(this.map).some((ford) => pointInRect(regiment, ford))) {
       return {
         name: "浅滩减速",
         detail:
@@ -3333,7 +3565,8 @@ export class BattleEngine {
     };
     const chargeSpeed =
       regimentStats(regiment).speed *
-      this.terrainSpeed(regiment, regiment.type, facingProbe);
+      this.terrainSpeed(regiment, regiment.type, facingProbe) *
+      this.heroMovementMultiplier(regiment);
     const averageVelocity = (soldiers: Soldier[]) =>
       soldiers.length
         ? soldiers.reduce(
@@ -3365,6 +3598,24 @@ export class BattleEngine {
             : averageStamina >= 0.2
               ? "非常疲惫"
               : "精疲力尽";
+    const combatFatigue = 0.72 + averageStamina * 0.28;
+    const skillActive = this.heroSkillActive(regiment);
+    const swordSkillActive =
+      regiment.type === "heroInfantry" && skillActive;
+    const effectiveMeleeDamage =
+      upgradedStat(regiment.item, "damage", definition.meleeDamage) *
+      regiment.statMultiplier *
+      combatFatigue;
+    const effectiveRangedDamage =
+      (definition.rangedDamage
+        ? upgradedStat(regiment.item, "damage", definition.rangedDamage)
+        : 0) *
+      regiment.statMultiplier *
+      combatFatigue;
+    const effectiveArmorPierce =
+      definition.armorPierce *
+      regiment.statMultiplier *
+      (swordSkillActive ? 1.5 : 1);
     const displayedRelativeSpeed = target
       ? relativeSpeed
       : relativeSpeed * (0.62 + averageStamina * 0.38);
@@ -3380,19 +3631,21 @@ export class BattleEngine {
       averageStamina,
       fatigueName,
       effectiveRange: this.effectiveRange(regiment),
-      hitChance: target
+      hitChance: swordSkillActive
+        ? 100
+        : target
           ? calculatedHitChance(
-            definition.accuracy *
-              regiment.statMultiplier *
-              (0.72 + averageStamina * 0.28),
-            UNITS[target.type].evasion * target.statMultiplier,
-            this.elevationModifier(regiment, target),
-          )
-        : Math.round(
-            definition.accuracy *
-              regiment.statMultiplier *
-              (0.72 + averageStamina * 0.28),
-          ),
+              definition.accuracy *
+                regiment.statMultiplier *
+                combatFatigue,
+              UNITS[target.type].evasion * target.statMultiplier,
+              this.elevationModifier(regiment, target),
+            )
+          : Math.round(
+              definition.accuracy *
+                regiment.statMultiplier *
+                combatFatigue,
+            ),
       targetName: target ? UNITS[target.type].name : "尚未锁定",
       orderedTarget:
         Boolean(regiment.orderedTargetId) &&
@@ -3419,6 +3672,17 @@ export class BattleEngine {
       rallyProtectionRemaining: Math.max(
         0,
         regiment.rallyProtectionUntil - this.elapsed,
+      ),
+      effectiveMeleeDamage,
+      effectiveRangedDamage,
+      effectiveArmorPierce,
+      skillActiveRemaining: Math.max(
+        0,
+        regiment.skillActiveUntil - this.elapsed,
+      ),
+      skillCooldownRemaining: Math.max(
+        0,
+        regiment.skillReadyAt - this.elapsed,
       ),
     };
   }

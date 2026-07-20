@@ -392,6 +392,79 @@ button {
   color: var(--gold);
 }
 
+.stat-help {
+  position: relative;
+  cursor: help;
+}
+
+.stat-help:focus-visible {
+  z-index: 45;
+  outline: 2px solid #d39b2b;
+  outline-offset: 2px;
+}
+
+.stat-tooltip {
+  position: absolute;
+  z-index: 50;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  display: block;
+  width: 280px;
+  max-width: min(280px, 72vw);
+  padding: 9px 10px;
+  visibility: hidden;
+  color: #fff9e8;
+  border: 1px solid rgba(255, 247, 221, 0.42);
+  border-radius: 4px;
+  background: rgba(42, 35, 27, 0.97);
+  box-shadow: 0 8px 22px rgba(35, 25, 16, 0.28);
+  font-size: 0.7rem;
+  font-weight: 650;
+  line-height: 1.55;
+  opacity: 0;
+  pointer-events: none;
+  text-align: left;
+  transform: translate(-50%, 4px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease,
+    visibility 120ms ease;
+}
+
+.stat-help:hover > .stat-tooltip,
+.stat-help:focus-visible > .stat-tooltip {
+  visibility: visible;
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.hero-skill-card {
+  display: flex;
+  margin-top: 9px;
+  padding: 8px 9px;
+  border: 1px solid rgba(151, 91, 18, 0.38);
+  border-left: 4px solid #a86819;
+  background: rgba(255, 237, 181, 0.58);
+  flex-direction: column;
+}
+
+.hero-skill-card b {
+  color: #8b4c12;
+  font-size: 0.78rem;
+}
+
+.hero-skill-card span,
+.hero-skill-card small {
+  color: #55483a;
+  font-size: 0.66rem;
+  line-height: 1.45;
+}
+
+.hero-skill-card small {
+  margin-top: 2px;
+  color: var(--muted-ink);
+}
+
 .ai-copy {
   margin: 11px 0 8px;
   color: #51483d;
@@ -995,13 +1068,71 @@ button {
   margin: 14px 0;
 }
 
-.selection-stats span {
+.selection-stats > span {
   display: flex;
   padding: 5px 6px;
   border: 1px solid rgba(55, 45, 35, 0.2);
   background: rgba(255, 252, 241, 0.67);
   font-size: 0.67rem;
   justify-content: space-between;
+}
+
+.selection-stats .stat-tooltip {
+  top: calc(100% + 6px);
+  right: 0;
+  bottom: auto;
+  left: auto;
+  transform: translateY(-4px);
+}
+
+.selection-stats .stat-help:hover > .stat-tooltip,
+.selection-stats .stat-help:focus-visible > .stat-tooltip {
+  transform: translateY(0);
+}
+
+.hero-skill-status {
+  display: grid;
+  gap: 3px 8px;
+  margin: 11px 0;
+  padding: 10px;
+  border: 1px solid rgba(137, 82, 20, 0.38);
+  border-left: 4px solid #a86819;
+  background: rgba(247, 225, 170, 0.58);
+  grid-template-columns: 1fr auto;
+}
+
+.hero-skill-status div {
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-skill-status small,
+.hero-skill-status span,
+.hero-skill-status em {
+  font-size: 0.66rem;
+}
+
+.hero-skill-status small,
+.hero-skill-status em {
+  color: var(--muted-ink);
+}
+
+.hero-skill-status b {
+  color: #8a5117;
+  font-size: 0.7rem;
+}
+
+.hero-skill-status > span,
+.hero-skill-status > em {
+  grid-column: 1 / -1;
+  font-style: normal;
+  line-height: 1.4;
+}
+
+.hero-skill-status.is-active {
+  border-color: rgba(184, 111, 20, 0.72);
+  background: rgba(255, 215, 111, 0.78);
+  box-shadow: 0 0 0 2px rgba(218, 155, 48, 0.14);
 }
 
 .terrain-effect {
