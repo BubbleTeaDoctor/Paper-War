@@ -31,12 +31,15 @@ import {
 import {
   consumeBattlefieldGesture,
   isCameraPointerButton,
+  shouldDeselectRegimentOnTap,
 } from "./battlefieldInput";
+import { assetPath } from "./assets";
 import { terrainFeatures, terrainShapeBounds } from "./terrain";
 import { drawTerrainComponents, traceTerrainShape } from "./terrainCanvas";
 
 export interface BattleCanvasHandle {
   startBattle: () => void;
+  clearSelection: () => void;
   togglePause: () => boolean;
   setSpeed: (speed: number) => void;
   zoomBy: (factor: number) => void;
@@ -63,6 +66,10 @@ interface CameraState {
   y: number;
   zoom: number;
 }
+
+const MIN_CAMERA_ZOOM = 0.62;
+const MAX_CAMERA_ZOOM = 3.2;
+const MOBILE_INITIAL_CAMERA_ZOOM = 1.6;
 
 function loadImage(source: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
@@ -157,6 +164,13 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         startBattle() {
           engineRef.current?.startBattle();
         },
+        clearSelection() {
+          const engine = engineRef.current;
+          if (!engine) return;
+          engine.selectedId = undefined;
+          engine.selectedObstacleName = undefined;
+          callbacksRef.current.onSelection(undefined);
+        },
         togglePause() {
           const engine = engineRef.current;
           if (!engine) return false;
@@ -168,7 +182,10 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         },
         zoomBy(factor: number) {
           const camera = cameraRef.current;
-          camera.zoom = Math.max(0.62, Math.min(1.85, camera.zoom * factor));
+          camera.zoom = Math.max(
+            MIN_CAMERA_ZOOM,
+            Math.min(MAX_CAMERA_ZOOM, camera.zoom * factor),
+          );
         },
         toggleInspect() {
           const engine = engineRef.current;
@@ -220,8 +237,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           ...terrainFeatures(MAPS[scenario.mapKey]).flatMap((feature) =>
             feature.image ? [feature.image] : [],
           ),
-          "/assets/tokens/arrow.png",
-          "/assets/tokens/javelin.png",
+          assetPath("tokens/arrow.png"),
+          assetPath("tokens/javelin.png"),
         ]),
       ];
       let cancelled = false;
@@ -254,6 +271,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       let viewHeight = 1;
       let baseScale = 1;
       let resizeFrame = 0;
+      let initialCameraZoomApplied = false;
 
       const applyResize = () => {
         const bounds = canvas.getBoundingClientRect();
@@ -268,6 +286,15 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         }
         context.setTransform(density, 0, 0, density, 0, 0);
         baseScale = Math.min(viewWidth / WORLD_WIDTH, viewHeight / WORLD_HEIGHT);
+        if (!initialCameraZoomApplied) {
+          if (viewWidth <= 620) {
+            cameraRef.current.zoom = Math.max(
+              cameraRef.current.zoom,
+              MOBILE_INITIAL_CAMERA_ZOOM,
+            );
+          }
+          initialCameraZoomApplied = true;
+        }
       };
       const scheduleResize = () => {
         if (resizeFrame) return;
@@ -518,8 +545,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       };
 
       const drawProjectiles = (engine: BattleEngine) => {
-        const arrow = imagesRef.current["/assets/tokens/arrow.png"];
-        const javelin = imagesRef.current["/assets/tokens/javelin.png"];
+        const arrow = imagesRef.current[assetPath("tokens/arrow.png")];
+        const javelin = imagesRef.current[assetPath("tokens/javelin.png")];
         for (const projectile of engine.projectiles) {
           context.save();
           context.translate(projectile.x, projectile.y);
@@ -1313,6 +1340,15 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
                 : undefined;
             const clickedRegiment = engine.regimentAt(point, selectableTeam);
             if (
+              shouldDeselectRegimentOnTap(
+                event.pointerType,
+                selected?.id,
+                clickedRegiment?.id,
+              )
+            ) {
+              engine.selectedId = undefined;
+              engine.selectedObstacleName = undefined;
+            } else if (
               engine.phase === "battle" &&
               selected?.team === "player" &&
               clickedRegiment?.team === "enemy" &&
@@ -1337,8 +1373,11 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         consumeBattlefieldGesture(event);
         const camera = cameraRef.current;
         camera.zoom = Math.max(
-          0.62,
-          Math.min(1.85, camera.zoom * Math.exp(-event.deltaY * 0.0012)),
+          MIN_CAMERA_ZOOM,
+          Math.min(
+            MAX_CAMERA_ZOOM,
+            camera.zoom * Math.exp(-event.deltaY * 0.0012),
+          ),
         );
       };
 

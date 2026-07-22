@@ -53,6 +53,7 @@ import {
 import {
   consumeBattlefieldGesture,
   isCameraPointerButton,
+  shouldDeselectRegimentOnTap,
 } from "../app/game/battlefieldInput";
 import {
   pointInTerrainShape,
@@ -76,6 +77,21 @@ test("战场中键与滚轮输入不会继续触发网页默认行为", () => {
   assert.equal(isCameraPointerButton(0), false);
   assert.equal(isCameraPointerButton(1), true);
   assert.equal(isCameraPointerButton(2), true);
+});
+
+test("触屏再次轻点已选军团会取消选择", () => {
+  assert.equal(
+    shouldDeselectRegimentOnTap("touch", "player-1", "player-1"),
+    true,
+  );
+  assert.equal(
+    shouldDeselectRegimentOnTap("touch", "player-1", "player-2"),
+    false,
+  );
+  assert.equal(
+    shouldDeselectRegimentOnTap("mouse", "player-1", "player-1"),
+    false,
+  );
 });
 
 test("详细兵种表包含生命、护甲、命中与 AI", () => {

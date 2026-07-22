@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { assetPath } from "./assets";
 import {
   CAMPAIGN_ENEMY_BUDGETS,
   EMPTY_COUNTS,
@@ -539,10 +540,13 @@ function FormationStrip({
 function SelectionPanel({
   selection,
   onFormationChange,
+  onDeselect,
 }: {
   selection?: SelectionView;
   onFormationChange: (formation: FormationKey) => void;
+  onDeselect: () => void;
 }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
   if (!selection) {
     return (
       <aside className="selection-panel selection-panel--empty">
@@ -566,9 +570,19 @@ function SelectionPanel({
         : false;
   return (
     <aside className="selection-panel">
-      <span className="selection-panel__pin">
-        {regiment.team === "player" ? "我方" : "敌军"} · {regiment.mode}
-      </span>
+      <div className="selection-panel__topline">
+        <span className="selection-panel__pin">
+          {regiment.team === "player" ? "我方" : "敌军"} · {regiment.mode}
+        </span>
+        <button
+          type="button"
+          className="selection-panel__close"
+          onClick={onDeselect}
+          aria-label="取消选择"
+        >
+          取消选择 ×
+        </button>
+      </div>
       <div className="selection-title">
         <img src={definition.image} alt="" />
         <div>
@@ -611,6 +625,17 @@ function SelectionPanel({
           <i style={{ width: `${selection.averageStamina * 100}%` }} />
         </div>
       </div>
+      <button
+        type="button"
+        className="selection-details-toggle"
+        onClick={() => setDetailsOpen((open) => !open)}
+        aria-expanded={detailsOpen}
+      >
+        {detailsOpen ? "收起属性" : "阵型、属性与指令"}
+      </button>
+      <div
+        className={`selection-details ${detailsOpen ? "is-open" : ""}`}
+      >
       {regiment.team === "player" ? (
         <section className="formation-controls">
           <header>
@@ -910,6 +935,7 @@ function SelectionPanel({
         <span>AI</span>
         {definition.ai}
       </p>
+      </div>
     </aside>
   );
 }
@@ -1216,6 +1242,10 @@ export default function PaperWarGame() {
     battleRef.current?.setFormation(formation);
   };
 
+  const clearBattleSelection = () => {
+    battleRef.current?.clearSelection();
+  };
+
   const returnHome = () => {
     setBattleStarted(false);
     setPaused(false);
@@ -1248,7 +1278,7 @@ export default function PaperWarGame() {
         <section className="menu-screen">
           <img
             className="menu-screen__background"
-            src="/assets/concepts/formation.webp"
+            src={assetPath("concepts/formation.webp")}
             alt=""
           />
           <div className="menu-wash" />
@@ -1583,7 +1613,7 @@ export default function PaperWarGame() {
                       点己方军团，再点地面移动或点敌军攻击
                     </span>
                     <span className="touch-only">
-                      单指拖动画布 · 用上方 − / + 缩放
+                      再点已选军团或点“取消选择”即可取消
                     </span>
                   </>
                 ) : (
@@ -1601,8 +1631,10 @@ export default function PaperWarGame() {
               </div>
             </div>
             <SelectionPanel
+              key={selection?.regiment.id ?? "no-selection"}
               selection={selection}
               onFormationChange={changeFormation}
+              onDeselect={clearBattleSelection}
             />
           </div>
 
@@ -1623,8 +1655,8 @@ export default function PaperWarGame() {
             className="result-screen__background"
             src={
               scenario?.mapKey === "river"
-                ? "/assets/concepts/river-battle.webp"
-                : "/assets/concepts/village-battle.webp"
+                ? assetPath("concepts/river-battle.webp")
+                : assetPath("concepts/village-battle.webp")
             }
             alt=""
           />
