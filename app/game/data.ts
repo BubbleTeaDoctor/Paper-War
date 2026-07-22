@@ -4,7 +4,11 @@ export type CoreUnitKey =
   | "spearShield"
   | "greatsword"
   | "archer"
-  | "cavalry";
+  | "skirmisher"
+  | "warDrum"
+  | "horseArcher"
+  | "cavalry"
+  | "warElephant";
 export type HeroUnitKey =
   | "heroInfantry"
   | "heroArcher"
@@ -16,7 +20,9 @@ export type MapKey =
   | "village"
   | "pinePass"
   | "doubleBridge"
-  | "ruinField";
+  | "ruinField"
+  | "openPlain"
+  | "reedMarsh";
 export type UpgradeKey = "damage" | "health" | "morale" | "speed";
 
 export interface HeroSkillDefinition {
@@ -25,6 +31,19 @@ export interface HeroSkillDefinition {
   duration: number;
   effect: string;
   trigger: string;
+}
+
+export interface PassiveSkillDefinition {
+  key: "spearWall" | "lastStandFrenzy" | "warDrumAura";
+  name: string;
+  effect: string;
+  trigger: string;
+}
+
+export interface TraitSkillDefinition {
+  name: string;
+  effect: string;
+  trigger?: string;
 }
 
 export interface UnitDefinition {
@@ -47,6 +66,7 @@ export interface UnitDefinition {
   speed: number;
   morale: number;
   mass: number;
+  stability: number;
   collisionRadius: number;
   chargeDamage: number;
   rangedDamage?: number;
@@ -58,8 +78,9 @@ export interface UnitDefinition {
   commanderHealthMultiplier?: number;
   commanderDamageMultiplier?: number;
   heroSkill?: HeroSkillDefinition;
+  passiveSkill?: PassiveSkillDefinition;
   ai: string;
-  traits: string[];
+  traits: TraitSkillDefinition[];
 }
 
 export interface Rect {
@@ -74,6 +95,27 @@ export interface Ellipse {
   y: number;
   radiusX: number;
   radiusY: number;
+}
+
+export interface MapPoint {
+  x: number;
+  y: number;
+}
+
+export type TerrainShape =
+  | { type: "rect"; bounds: Rect }
+  | { type: "polygon"; points: MapPoint[] };
+
+export type TerrainFeatureKind = "water" | "bridge" | "ford" | "marsh";
+
+export interface TerrainFeature {
+  id: string;
+  name: string;
+  kind: TerrainFeatureKind;
+  shape: TerrainShape;
+  image?: string;
+  imageMode?: "bounds" | "world";
+  imageOpacity?: number;
 }
 
 export type ObstacleKind = "building" | "tree" | "fence";
@@ -96,6 +138,7 @@ export interface MapDefinition {
   playerDeployment: Rect;
   enemyDeployment: Rect;
   obstacles: MapObstacle[];
+  terrain?: TerrainFeature[];
   water?: Rect;
   bridge?: Rect;
   bridges?: Rect[];
@@ -116,7 +159,11 @@ export interface ArmyCounts {
   spearShield: number;
   greatsword: number;
   archer: number;
+  skirmisher: number;
+  warDrum: number;
+  horseArcher: number;
   cavalry: number;
+  warElephant: number;
   heroInfantry: number;
   heroArcher: number;
   heroCavalry: number;
@@ -125,13 +172,27 @@ export interface ArmyCounts {
 export const MAP_SCALE = 1.4;
 export const WORLD_WIDTH = 1600 * MAP_SCALE;
 export const WORLD_HEIGHT = 900 * MAP_SCALE;
+export const HORSE_ARCHER_MOVING_ACCURACY_PENALTY = 6;
+export const SKIRMISHER_LARGE_DAMAGE_MULTIPLIER = 1.35;
+export const SKIRMISHER_JAVELIN_IMPACT_FORCE = 110;
+export const WAR_DRUM_AURA_RADIUS = 420;
+export const WAR_DRUM_ACCURACY_BONUS = 6;
+export const WAR_DRUM_DAMAGE_BONUS = 2;
+export const WAR_DRUM_ARMOR_PIERCE_BONUS = 2;
+export const WAR_DRUM_MORALE_LOSS_MULTIPLIER = 0.82;
+export const WAR_DRUM_STAMINA_REGEN_PER_SECOND = 4;
+export const WAR_DRUM_STAMINA_RECOVERY_MULTIPLIER = 1.25;
 
 export const UNIT_ORDER: UnitKey[] = [
   "swordShield",
   "spearShield",
   "greatsword",
   "archer",
+  "skirmisher",
+  "warDrum",
+  "horseArcher",
   "cavalry",
+  "warElephant",
   "heroInfantry",
   "heroArcher",
   "heroCavalry",
@@ -151,23 +212,39 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     shield: 55,
     accuracy: 68,
     evasion: 8,
-    meleeDamage: 24,
+    meleeDamage: 20,
     armorPierce: 6,
     attackInterval: 1.12,
     reach: 27,
     speed: 42,
     morale: 80,
     mass: 1.2,
+    stability: 115,
     collisionRadius: 10,
     chargeDamage: 12,
     ai: "保持队形推进，优先保护弓兵；受到箭火时主动朝威胁转向。",
-    traits: ["正面箭伤 -55%", "冲锋伤害 12", "高士气"],
+    traits: [
+      {
+        name: "盾牌防护",
+        effect: "正面 120° 内受到远程伤害降低 55%，受到近战伤害降低 22%",
+        trigger: "攻击从士兵正面命中时自动生效",
+      },
+      {
+        name: "步兵冲锋",
+        effect: "首次接触时获得 12 点基础冲锋伤害，并按质量与相对速度追加冲击伤害",
+        trigger: "连续移动 3 秒且体力不低于 55% 后首次接敌",
+      },
+      {
+        name: "坚守士气",
+        effect: "基础士气 80；阵亡、骑兵碾压与包夹会降低士气，休息与战胜敌人可恢复",
+      },
+    ],
   },
   spearShield: {
     key: "spearShield",
     baseType: "spearShield",
     name: "盾枪步兵",
-    subtitle: "专门阻止骑兵冲锋",
+    subtitle: "专门阻止骑兵与巨兽冲锋",
     image: "/assets/tokens/spear-shield.png",
     cost: 320,
     soldiers: 24,
@@ -183,10 +260,34 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     speed: 38,
     morale: 76,
     mass: 1.25,
+    stability: 135,
     collisionRadius: 10,
     chargeDamage: 8,
-    ai: "优先拦截骑兵；骑兵进入正面 180 距离且本队静止时自动结成枪阵。",
-    traits: ["对骑兵伤害 ×1.9", "枪阵反冲锋 ×2.2", "冲锋伤害 8"],
+    passiveSkill: {
+      key: "spearWall",
+      name: "枪阵",
+      effect:
+        "对骑兵和战象伤害提高至 2.2 倍；正面承受大型单位冲撞时，将其冲击力与冲锋伤害降至 35%，自身稳定提高至 2.6 倍，并造成 24 点反冲伤害",
+      trigger: "敌方骑兵或战象进入 190 距离且本队速度低于 8 时自动架枪",
+    },
+    ai: "优先拦截骑兵与战象；大型单位进入 190 距离且本队速度低于 8 时自动结成枪阵。",
+    traits: [
+      {
+        name: "盾牌防护",
+        effect: "正面 120° 内受到远程伤害降低 48%，受到近战伤害降低 22%",
+        trigger: "攻击从士兵正面命中时自动生效",
+      },
+      {
+        name: "反骑长枪",
+        effect: "普通状态对骑兵和战象伤害提高至 1.9 倍；枪阵生效时提高至 2.2 倍",
+        trigger: "攻击骑兵或战象时自动生效",
+      },
+      {
+        name: "步兵冲锋",
+        effect: "首次接触时获得 8 点基础冲锋伤害，并按质量与相对速度追加冲击伤害",
+        trigger: "连续移动 3 秒且体力不低于 55% 后首次接敌",
+      },
+    ],
   },
   greatsword: {
     key: "greatsword",
@@ -208,16 +309,42 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     speed: 41,
     morale: 72,
     mass: 1.3,
+    stability: 85,
     collisionRadius: 10,
     chargeDamage: 19,
+    passiveSkill: {
+      key: "lastStandFrenzy",
+      name: "背水狂暴",
+      effect: "兵团攻击速度提高 30%，触发时所有幸存者立即恢复完整体力",
+      trigger: "兵团存活人数降至一半或更少时触发，每场战斗一次",
+    },
     ai: "优先攻击盾牌步兵和已经交战的敌军，尝试从侧面接近。",
-    traits: ["高穿甲", "冲锋伤害 19", "无盾"],
+    traits: [
+      {
+        name: "破甲巨刃",
+        effect: "每次近战攻击拥有 22 点穿甲，并从目标护甲中直接扣除后再计算减伤",
+      },
+      {
+        name: "侧翼斩击",
+        effect: "从目标侧后方命中时，最终近战伤害提高 25%",
+        trigger: "攻击方向与目标正面夹角超过 120°",
+      },
+      {
+        name: "突击冲锋",
+        effect: "首次接触时获得 19 点基础冲锋伤害，并按质量与相对速度追加冲击伤害",
+        trigger: "连续移动 3 秒且体力不低于 55% 后首次接敌",
+      },
+      {
+        name: "无遮防护",
+        effect: "没有盾牌，无法获得正面远程或近战盾牌减伤",
+      },
+    ],
   },
   archer: {
     key: "archer",
     baseType: "archer",
     name: "弓兵",
-    subtitle: "能看见每一支箭的远程火力",
+    subtitle: "停稳后齐射的远程火力",
     image: "/assets/tokens/archer.png",
     cost: 380,
     soldiers: 20,
@@ -233,6 +360,7 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     speed: 40,
     morale: 60,
     mass: 0.85,
+    stability: 45,
     collisionRadius: 9,
     chargeDamage: 4,
     rangedDamage: 23,
@@ -240,8 +368,183 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     reload: 2.25,
     projectileSpeed: 285,
     ammo: 40,
-    ai: "每名弓兵携带 40 支箭；优先射击最近可见目标，无法脱离接战或个人箭矢耗尽时改用较弱近战武器。",
-    traits: ["每人 40 支箭", "高地射程 +30%", "无法脱离时转近战"],
+    ai: "每名弓兵携带 40 支箭；必须全队停稳后才会装填和射击，近战敌人逼近时停止射击并撤离，无法脱离或箭矢耗尽时改用近战武器。",
+    traits: [
+      {
+        name: "个人箭袋",
+        effect: "每名弓兵携带 40 支箭；发射时独立消耗个人弹药",
+      },
+      {
+        name: "高地射击",
+        effect: "本方独占高地且目标不在同一高地时，有效射程提高 30%",
+      },
+      {
+        name: "定点齐射",
+        effect: "只有军团和射手都停稳时才会装填和放箭；移动与撤退期间完全停止远程攻击",
+      },
+      {
+        name: "撤离近敌",
+        effect: "近战敌人逼近时停止射击并拉开距离；无法脱离或个人弹药耗尽时改用较弱近战武器",
+      },
+      {
+        name: "无遮防护",
+        effect: "没有盾牌，无法获得正面远程或近战盾牌减伤",
+      },
+    ],
+  },
+  skirmisher: {
+    key: "skirmisher",
+    baseType: "skirmisher",
+    name: "标枪散兵",
+    subtitle: "中程重投、游击撤退与骑兵冲锋压制",
+    image: "/assets/tokens/skirmisher.png",
+    cost: 440,
+    soldiers: 16,
+    health: 78,
+    armor: 12,
+    shield: 0,
+    accuracy: 64,
+    evasion: 18,
+    meleeDamage: 14,
+    armorPierce: 20,
+    attackInterval: 1.25,
+    reach: 30,
+    speed: 50,
+    morale: 58,
+    mass: 0.8,
+    stability: 42,
+    collisionRadius: 9,
+    chargeDamage: 5,
+    rangedDamage: 48,
+    range: 240,
+    reload: 3.1,
+    projectileSpeed: 240,
+    ammo: 5,
+    ai: "保持在标枪射程边缘，优先向正在蓄势或冲锋的骑兵齐射；近敌逼迫时边撤边投，弹药耗尽后才使用短矛近战。",
+    traits: [
+      {
+        name: "重型标枪",
+        effect: `全队同时投掷，命中产生 ${SKIRMISHER_JAVELIN_IMPACT_FORCE} 点冲击力；对骑兵与战象的远程伤害提高至 ${SKIRMISHER_LARGE_DAMAGE_MULTIPLIER} 倍，每名散兵携带 5 支`,
+        trigger: "远程命中骑兵、骑射手或战象时自动生效",
+      },
+      {
+        name: "断马齐射",
+        effect: "标枪命中正在蓄势或冲锋的骑兵时，打断该军团当前一轮冲锋并迫使其重新拉开距离",
+        trigger: "远程命中处于冲锋状态的骑兵或骑射手时自动生效",
+      },
+      {
+        name: "行进投掷",
+        effect: "移动和后撤时仍可投掷，但命中率降低 8 个百分点；停稳后不受此惩罚",
+      },
+      {
+        name: "轻装游击",
+        effect: "移速与闪避高于弓兵，但生命、护甲、稳定和弹药量都很低",
+      },
+    ],
+  },
+  warDrum: {
+    key: "warDrum",
+    baseType: "warDrum",
+    name: "战鼓队",
+    subtitle: "维持阵线、提高命中并协助友军重整",
+    image: "/assets/tokens/war-drum.png",
+    cost: 520,
+    soldiers: 10,
+    health: 82,
+    armor: 20,
+    shield: 0,
+    accuracy: 55,
+    evasion: 8,
+    meleeDamage: 13,
+    armorPierce: 3,
+    attackInterval: 1.45,
+    reach: 24,
+    speed: 52,
+    morale: 82,
+    mass: 0.9,
+    stability: 65,
+    collisionRadius: 9,
+    chargeDamage: 4,
+    passiveSkill: {
+      key: "warDrumAura",
+      name: "行阵鼓点",
+      effect: `半径 ${WAR_DRUM_AURA_RADIUS} 内每名友军独立获得命中 +${WAR_DRUM_ACCURACY_BONUS}、攻击 +${WAR_DRUM_DAMAGE_BONUS}、破甲 +${WAR_DRUM_ARMOR_PIERCE_BONUS}，战斗中也会缓慢恢复体力，士气损失降低 18%；多队战鼓不会叠加`,
+      trigger: "战鼓队尚未溃败且范围内存在友军时持续生效",
+    },
+    ai: "在主阵线后方保持安全距离，利用扩大后的乐曲范围覆盖多个友军；敌军接近时提前快速撤离，成为最后一支友军时停止撤退并投入近战。",
+    traits: [
+      {
+        name: "重整战鼓",
+        effect: "每场战斗一次，使范围内一支暂时溃逃但尚未败退的友军恢复 30% 士气并进入短暂重整；不治疗、不复活",
+        trigger: "范围内出现可重整友军时自动发动",
+      },
+      {
+        name: "非战斗单位",
+        effect: "人数、伤害、闪避与稳定均较低；被骑兵或远程火力切入后很难自保",
+      },
+      {
+        name: "鼓点不可叠加",
+        effect: "同一军团无论同时处于多少支战鼓队范围内，都只获得一层增益",
+      },
+    ],
+  },
+  horseArcher: {
+    key: "horseArcher",
+    baseType: "horseArcher",
+    name: "骑射手",
+    subtitle: "高速环射与远程骚扰",
+    image: "/assets/tokens/horse-archer.png",
+    cost: 620,
+    soldiers: 12,
+    health: 112,
+    armor: 22,
+    shield: 0,
+    accuracy: 64,
+    evasion: 18,
+    meleeDamage: 15,
+    armorPierce: 4,
+    attackInterval: 1.42,
+    reach: 27,
+    speed: 78,
+    morale: 74,
+    mass: 1.9,
+    stability: 105,
+    collisionRadius: 15,
+    chargeDamage: 14,
+    rangedDamage: 26,
+    range: 310,
+    reload: 2.35,
+    projectileSpeed: 295,
+    ammo: 40,
+    ai: "有弹药时保持 235—305 距离环射，对有盾目标优先绕向侧后方；移动蓄势后接触敌人会造成轻骑冲撞，全团弹药耗尽后改用冲击骑兵的凿穿、脱离与再冲锋逻辑。",
+    traits: [
+      {
+        name: "骑射环游",
+        effect: "在 235—305 距离绕目标持续移动并射击；环绕路线受阻时自动反向",
+        trigger: "拥有弹药、视线且战场空间允许时自动生效",
+      },
+      {
+        name: "背盾迂回",
+        effect: "目标拥有盾牌时，根据其当前朝向选择更快的环绕方向，尽量停留在目标背后射击，避开正面 120° 盾牌减伤区",
+        trigger: "拥有弹药且当前射击目标拥有盾牌时自动生效",
+      },
+      {
+        name: "马上射术",
+        effect: `全体存活骑射手都能在移动中装填并同时放箭，移动射击命中率只降低 ${HORSE_ARCHER_MOVING_ACCURACY_PENALTY} 个百分点`,
+      },
+      {
+        name: "个人箭袋",
+        effect: "每名骑射手携带 40 支箭；全团弹药耗尽后改用 15 点近战伤害的短刀，并切换为冲击骑兵的循环冲锋 AI",
+      },
+      {
+        name: "轻骑冲撞",
+        effect: "连续移动 3 秒且体力不低于 55% 后蓄势；接触敌兵时按 1.9 质量×双方相对速度结算冲击力，达到敌兵实时稳定值即可击倒",
+      },
+      {
+        name: "轻骑体魄",
+        effect: "拥有 200 点体力与 78 移速，适合长时间骚扰；冲锋伤害没有冲击骑兵的额外加值，正面破阵能力较弱",
+      },
+    ],
   },
   cavalry: {
     key: "cavalry",
@@ -263,10 +566,74 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     speed: 84,
     morale: 84,
     mass: 2.6,
+    stability: 170,
     collisionRadius: 16,
     chargeDamage: 52,
-    ai: "避开正面枪阵，优先寻找弓兵和暴露侧翼；至少四分之三骑兵打出冲击后才脱离，冲击足够时先凿穿阵线。",
-    traits: ["全团 3/4 接战后脱离", "高冲击优先凿穿", "骑兵冲锋额外 +60"],
+    ai: "优先攻击弓兵、双手剑等非反骑兵单位，主动避开盾枪兵；至少四分之三骑兵打出冲击后才脱离，冲击足够时先凿穿阵线。",
+    traits: [
+      {
+        name: "骑兵盾牌",
+        effect: "正面 120° 内受到远程伤害降低 18%，受到近战伤害降低 22%",
+        trigger: "攻击从骑兵正面命中时自动生效",
+      },
+      {
+        name: "集体循环冲锋",
+        effect: "至少 3/4 的存活骑兵完成冲锋命中后，军团才会拉开并准备下一轮冲锋",
+      },
+      {
+        name: "凿穿阵线",
+        effect: "冲击力达到目标稳定并造成击倒或击杀时，优先穿过敌阵再掉头",
+      },
+      {
+        name: "重骑冲锋",
+        effect: "冲锋伤害获得额外 60×速度比例，并叠加 52 点兵种冲锋值和冲击伤害",
+        trigger: "连续移动 3 秒且体力不低于 55% 后接触敌人",
+      },
+    ],
+  },
+  warElephant: {
+    key: "warElephant",
+    baseType: "warElephant",
+    name: "战象",
+    subtitle: "碾碎阵线的巨兽单位",
+    image: "/assets/tokens/war-elephant.png",
+    cost: 1150,
+    soldiers: 4,
+    health: 580,
+    armor: 58,
+    shield: 0,
+    accuracy: 72,
+    evasion: 2,
+    meleeDamage: 96,
+    armorPierce: 42,
+    attackInterval: 1.85,
+    reach: 50,
+    speed: 48,
+    morale: 96,
+    mass: 9.5,
+    stability: 430,
+    collisionRadius: 31,
+    chargeDamage: 130,
+    ai: "优先冲击密集的无枪阵步兵和弓兵；凭高质量连续碾过多人并扰乱士气，但会主动降低对已架枪盾枪兵的目标优先级。",
+    traits: [
+      {
+        name: "巨兽冲撞",
+        effect: "质量 9.5；一次冲锋最多连续撞击 4 名不同敌人，每次都按相对速度独立计算冲击、伤害与击倒",
+        trigger: "连续移动 3 秒且体力不低于 55% 后接触敌人",
+      },
+      {
+        name: "象鼻横扫",
+        effect: "近战命中后，对主目标 64 距离内最多 2 名敌人各造成本次基础伤害的 30%",
+      },
+      {
+        name: "恐惧巨兽",
+        effect: "成功冲撞造成的士气打击额外增加 8 点；自身高士气但仍会因严重伤亡溃逃",
+      },
+      {
+        name: "庞大目标",
+        effect: "4 头/队，生命与稳定极高，但碰撞体积大、闪避低；盾枪对其伤害与正面枪阵效果完整生效",
+      },
+    ],
   },
   heroInfantry: {
     key: "heroInfantry",
@@ -288,6 +655,7 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     speed: 45,
     morale: 100,
     mass: 1.55,
+    stability: 175,
     collisionRadius: 11,
     chargeDamage: 25,
     heroRetinue: 20,
@@ -300,8 +668,29 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
       effect: "命中率固定为 100%，穿甲提高 50%",
       trigger: "首次贴近可攻击的敌军时自动使用",
     },
-    ai: "主帅带领二十名精锐亲卫接战；亲卫紧随主帅且永不溃逃，主帅阵亡后进入狂暴。",
-    traits: ["剑术 · 30 秒冷却", "伤害转移给亲卫", "主帅阵亡后狂暴"],
+    passiveSkill: {
+      key: "lastStandFrenzy",
+      name: "背水狂暴",
+      effect: "兵团攻击速度提高 30%，触发时所有幸存者立即恢复完整体力",
+      trigger: "兵团存活人数降至一半或更少时触发，每场战斗一次",
+    },
+    ai: "主帅带领二十名精锐亲卫接战；亲卫紧随主帅且永不溃逃，半数伤亡后背水狂暴。",
+    traits: [
+      {
+        name: "精制盾牌",
+        effect: "正面 120° 内受到远程伤害降低 62%，受到近战伤害降低 22%",
+        trigger: "攻击从士兵正面命中时自动生效",
+      },
+      {
+        name: "亲卫护主",
+        effect: "主帅受到伤害时，70% 转移给最近的存活亲卫，主帅只承受剩余 30%",
+        trigger: "主帅受击且仍有存活亲卫时自动生效",
+      },
+      {
+        name: "不动摇",
+        effect: "主帅与亲卫士气固定为最大值，不会因士气溃逃",
+      },
+    ],
   },
   heroArcher: {
     key: "heroArcher",
@@ -323,6 +712,7 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     speed: 44,
     morale: 100,
     mass: 1,
+    stability: 75,
     collisionRadius: 10,
     chargeDamage: 8,
     rangedDamage: 32,
@@ -337,11 +727,39 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
       name: "极速射击",
       cooldown: 40,
       duration: 15,
-      effect: "远程与近战攻击速度翻倍",
+      effect: "远程与近战攻击速度翻倍，穿甲提高 50%",
       trigger: "进入有效射程并取得视线时自动使用",
     },
-    ai: "主帅带领十六名精锐射手集中射击；亲卫不会远离主帅，近身时使用精锐短兵器。",
-    traits: ["极速射击 · 40 秒冷却", "每人 40 支箭", "主帅阵亡后狂暴"],
+    passiveSkill: {
+      key: "lastStandFrenzy",
+      name: "背水狂暴",
+      effect: "兵团攻击速度提高 30%，触发时所有幸存者立即恢复完整体力",
+      trigger: "兵团存活人数降至一半或更少时触发，每场战斗一次",
+    },
+    ai: "主帅带领十六名精锐射手停稳后集中射击；移动与撤退时不装填、不放箭，亲卫不会远离主帅，近身时使用精锐短兵器。",
+    traits: [
+      {
+        name: "亲卫护主",
+        effect: "主帅受到伤害时，70% 转移给最近的存活亲卫，主帅只承受剩余 30%",
+        trigger: "主帅受击且仍有存活亲卫时自动生效",
+      },
+      {
+        name: "精锐箭袋",
+        effect: "每名射手携带 40 支箭；每支箭使用本军团实时远程伤害与穿甲",
+      },
+      {
+        name: "定点齐射",
+        effect: "作为步行弓兵，只有全队停稳后才能装填和放箭；移动期间完全停止远程攻击",
+      },
+      {
+        name: "不动摇",
+        effect: "主帅与亲卫士气固定为最大值，不会因士气溃逃",
+      },
+      {
+        name: "无遮防护",
+        effect: "没有盾牌，无法获得正面远程或近战盾牌减伤",
+      },
+    ],
   },
   heroCavalry: {
     key: "heroCavalry",
@@ -363,6 +781,7 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     speed: 88,
     morale: 100,
     mass: 3.1,
+    stability: 225,
     collisionRadius: 17,
     chargeDamage: 72,
     heroRetinue: 10,
@@ -375,8 +794,34 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
       effect: "全军团移动速度提高 60%",
       trigger: "目标进入约 4 秒路程时自动使用",
     },
+    passiveSkill: {
+      key: "lastStandFrenzy",
+      name: "背水狂暴",
+      effect: "兵团攻击速度提高 30%，触发时所有幸存者立即恢复完整体力",
+      trigger: "兵团存活人数降至一半或更少时触发，每场战斗一次",
+    },
     ai: "主帅带领十名精锐重骑共同冲锋；亲卫紧随主帅，达到参战门槛后优先凿穿敌阵。",
-    traits: ["骑术 · 30 秒冷却", "精锐重骑冲击", "主帅阵亡后狂暴"],
+    traits: [
+      {
+        name: "重骑盾牌",
+        effect: "正面 120° 内受到远程伤害降低 24%，受到近战伤害降低 22%",
+        trigger: "攻击从骑兵正面命中时自动生效",
+      },
+      {
+        name: "亲卫护主",
+        effect: "主帅受到伤害时，70% 转移给最近的存活亲卫，主帅只承受剩余 30%",
+        trigger: "主帅受击且仍有存活亲卫时自动生效",
+      },
+      {
+        name: "不动摇",
+        effect: "主帅与亲卫士气固定为最大值，不会因士气溃逃",
+      },
+      {
+        name: "精锐重骑冲锋",
+        effect: "冲锋伤害获得额外 60×速度比例，并叠加 72 点兵种冲锋值和冲击伤害",
+        trigger: "连续移动 3 秒且体力不低于 55% 后接触敌人",
+      },
+    ],
   },
 };
 
@@ -401,6 +846,13 @@ function scaledEllipse(
     radiusX: radiusX * MAP_SCALE,
     radiusY: radiusY * MAP_SCALE,
   };
+}
+
+function scaledPolygon(points: MapPoint[]): MapPoint[] {
+  return points.map((point) => ({
+    x: point.x * MAP_SCALE,
+    y: point.y * MAP_SCALE,
+  }));
 }
 
 function scaledObstacle(
@@ -446,12 +898,71 @@ export const MAPS: Record<MapKey, MapDefinition> = {
     key: "river",
     name: "墨河古桥",
     subtitle: "中央石桥正面争夺，右侧浅滩可绕行",
-    image: "/assets/maps/river.webp",
+    image: "/assets/terrain/river-neutral-v3.webp",
     ...deployment,
     obstacles: [],
-    water: scaledRect(0, 315, 1600, 245),
-    bridge: scaledRect(675, 300, 250, 275),
-    ford: scaledRect(1220, 315, 330, 245),
+    terrain: [
+      {
+        id: "river-water",
+        name: "墨河深水",
+        kind: "water",
+        shape: {
+          type: "polygon",
+          points: scaledPolygon([
+            { x: 0, y: 300 },
+            { x: 150, y: 322 },
+            { x: 320, y: 310 },
+            { x: 480, y: 338 },
+            { x: 650, y: 320 },
+            { x: 800, y: 345 },
+            { x: 960, y: 328 },
+            { x: 1130, y: 346 },
+            { x: 1290, y: 320 },
+            { x: 1450, y: 300 },
+            { x: 1600, y: 315 },
+            { x: 1600, y: 565 },
+            { x: 1450, y: 548 },
+            { x: 1300, y: 575 },
+            { x: 1130, y: 552 },
+            { x: 960, y: 570 },
+            { x: 800, y: 548 },
+            { x: 640, y: 568 },
+            { x: 490, y: 548 },
+            { x: 320, y: 572 },
+            { x: 150, y: 550 },
+            { x: 0, y: 570 },
+          ]),
+        },
+        image: "/assets/terrain/river-water-v2.webp",
+      },
+      {
+        id: "river-ford",
+        name: "东侧浅滩",
+        kind: "ford",
+        shape: {
+          type: "polygon",
+          points: scaledPolygon([
+            { x: 1220, y: 275 },
+            { x: 1550, y: 270 },
+            { x: 1600, y: 285 },
+            { x: 1600, y: 600 },
+            { x: 1540, y: 610 },
+            { x: 1220, y: 605 },
+          ]),
+        },
+        image: "/assets/terrain/river-ford-v2.webp",
+      },
+      {
+        id: "river-stone-bridge",
+        name: "中央石桥",
+        kind: "bridge",
+        shape: {
+          type: "rect",
+          bounds: scaledRect(700, 285, 200, 305),
+        },
+        image: "/assets/terrain/river-stone-bridge-v3.webp",
+      },
+    ],
     notes: ["深水完全阻挡", "浅滩步兵移速 -45% · 骑兵约 -57%", "石桥保持正常移速但形成瓶颈"],
   },
   village: {
@@ -813,6 +1324,116 @@ export const MAPS: Record<MapKey, MapDefinition> = {
     ],
     notes: ["房屋与树木阻挡单位和箭矢", "旧栏只阻挡单位，不会挡箭", "中央共有四个缺口，可分兵包抄或集中突破"],
   },
+  openPlain: {
+    key: "openPlain",
+    name: "风痕平原",
+    subtitle: "没有遮挡与地形惩罚，只比拼阵型、机动与正面战力",
+    image: "/assets/terrain/open-plain-v3.png",
+    ...deployment,
+    obstacles: [],
+    notes: ["全图无障碍，可自由展开大型阵型", "没有高地、深水或减速区域", "适合测试兵种强度与纯正面交锋"],
+  },
+  reedMarsh: {
+    key: "reedMarsh",
+    name: "芦泽汊口",
+    subtitle: "三片浅沼切开中央平地，骑兵可绕行或冒险强渡",
+    image: "/assets/terrain/reed-marsh-ground-v3.png",
+    ...deployment,
+    obstacles: [],
+    terrain: [
+      {
+        id: "reed-marsh-west",
+        name: "西侧浅沼",
+        kind: "marsh",
+        shape: {
+          type: "polygon",
+          points: scaledPolygon([
+            { x: 90, y: 350 },
+            { x: 120, y: 315 },
+            { x: 180, y: 292 },
+            { x: 255, y: 286 },
+            { x: 335, y: 298 },
+            { x: 410, y: 318 },
+            { x: 490, y: 350 },
+            { x: 545, y: 390 },
+            { x: 550, y: 425 },
+            { x: 525, y: 465 },
+            { x: 470, y: 495 },
+            { x: 395, y: 515 },
+            { x: 310, y: 510 },
+            { x: 235, y: 495 },
+            { x: 170, y: 470 },
+            { x: 120, y: 435 },
+            { x: 92, y: 395 },
+          ]),
+        },
+        image: "/assets/terrain/reed-marsh-wetland-v4.png",
+        imageMode: "world",
+        imageOpacity: 0.78,
+      },
+      {
+        id: "reed-marsh-center",
+        name: "中央浅沼",
+        kind: "marsh",
+        shape: {
+          type: "polygon",
+          points: scaledPolygon([
+            { x: 600, y: 440 },
+            { x: 620, y: 400 },
+            { x: 660, y: 365 },
+            { x: 720, y: 340 },
+            { x: 790, y: 328 },
+            { x: 860, y: 334 },
+            { x: 930, y: 355 },
+            { x: 995, y: 385 },
+            { x: 1035, y: 425 },
+            { x: 1025, y: 470 },
+            { x: 990, y: 515 },
+            { x: 945, y: 550 },
+            { x: 875, y: 575 },
+            { x: 800, y: 570 },
+            { x: 730, y: 550 },
+            { x: 675, y: 520 },
+            { x: 635, y: 485 },
+          ]),
+        },
+        image: "/assets/terrain/reed-marsh-wetland-v4.png",
+        imageMode: "world",
+        imageOpacity: 0.78,
+      },
+      {
+        id: "reed-marsh-east",
+        name: "东侧浅沼",
+        kind: "marsh",
+        shape: {
+          type: "polygon",
+          points: scaledPolygon([
+            { x: 1070, y: 355 },
+            { x: 1095, y: 315 },
+            { x: 1140, y: 286 },
+            { x: 1210, y: 278 },
+            { x: 1290, y: 290 },
+            { x: 1370, y: 310 },
+            { x: 1440, y: 340 },
+            { x: 1490, y: 375 },
+            { x: 1520, y: 415 },
+            { x: 1510, y: 455 },
+            { x: 1475, y: 485 },
+            { x: 1415, y: 505 },
+            { x: 1340, y: 512 },
+            { x: 1265, y: 500 },
+            { x: 1195, y: 475 },
+            { x: 1140, y: 445 },
+            { x: 1095, y: 405 },
+          ]),
+        },
+        image: "/assets/terrain/reed-marsh-wetland-v4.png",
+        imageMode: "world",
+        imageOpacity: 0.78,
+      },
+    ],
+    notes: ["浅沼不会阻挡移动，但会破坏冲锋节奏", "步兵移速 -38% · 骑兵约 -55%", "三片浅沼之间保留可供大型单位穿行的干燥通道"],
+  },
 };
 
 export const EMPTY_COUNTS: ArmyCounts = {
@@ -820,7 +1441,11 @@ export const EMPTY_COUNTS: ArmyCounts = {
   spearShield: 0,
   greatsword: 0,
   archer: 0,
+  skirmisher: 0,
+  warDrum: 0,
+  horseArcher: 0,
   cavalry: 0,
+  warElephant: 0,
   heroInfantry: 0,
   heroArcher: 0,
   heroCavalry: 0,
@@ -874,13 +1499,18 @@ export function makeEnemyArmy(
       : [];
   const weighted: UnitKey[] =
     map === "river"
-      ? ["spearShield", "swordShield", "archer", "greatsword", "cavalry", ...heroWeights]
+      ? ["spearShield", "swordShield", "archer", "skirmisher", "greatsword", "cavalry", "horseArcher", "warDrum", ...heroWeights]
       : map === "hill"
-        ? ["archer", "swordShield", "spearShield", "greatsword", "cavalry", ...heroWeights]
-        : ["swordShield", "greatsword", "spearShield", "archer", "cavalry", ...heroWeights];
+        ? ["archer", "horseArcher", "skirmisher", "swordShield", "spearShield", "greatsword", "cavalry", "warDrum", ...heroWeights]
+        : ["swordShield", "greatsword", "spearShield", "archer", "skirmisher", "cavalry", "horseArcher", "warDrum", ...heroWeights];
+  if (budget >= 2600 && map !== "river") weighted.push("warElephant");
 
   while (remaining >= 300 && result.length < 14) {
-    const affordable = weighted.filter((key) => UNITS[key].cost <= remaining);
+    const affordable = weighted.filter(
+      (key) =>
+        UNITS[key].cost <= remaining &&
+        (key !== "warDrum" || !result.some((item) => item.type === "warDrum")),
+    );
     if (!affordable.length) break;
     const key = affordable[Math.floor(random() * affordable.length)];
     result.push(armyItem(key, `enemy-${seed}-${result.length}`));

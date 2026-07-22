@@ -10,6 +10,7 @@ import {
 import {
   MAPS,
   UNITS,
+  WAR_DRUM_AURA_RADIUS,
   WORLD_HEIGHT,
   WORLD_WIDTH,
   type ArmyItem,
@@ -19,18 +20,28 @@ import {
 } from "./data";
 import {
   BattleEngine,
+  formationSlotPosition,
   rotationHandlePosition,
   type BattleOverview,
   type BattleResult,
+  type FormationKey,
   type Regiment,
   type SelectionView,
 } from "./engine";
+import {
+  consumeBattlefieldGesture,
+  isCameraPointerButton,
+} from "./battlefieldInput";
+import { terrainFeatures, terrainShapeBounds } from "./terrain";
+import { drawTerrainComponents, traceTerrainShape } from "./terrainCanvas";
 
 export interface BattleCanvasHandle {
   startBattle: () => void;
   togglePause: () => boolean;
   setSpeed: (speed: number) => void;
+  zoomBy: (factor: number) => void;
   toggleInspect: () => boolean;
+  setFormation: (formation: FormationKey) => boolean;
   getEngine: () => BattleEngine | undefined;
 }
 
@@ -64,14 +75,6 @@ function loadImage(source: string) {
 
 function distance(a: { x: number; y: number }, b: { x: number; y: number }) {
   return Math.hypot(a.x - b.x, a.y - b.y);
-}
-
-function bridgeRects(map: (typeof MAPS)[MapKey]) {
-  return [...(map.bridge ? [map.bridge] : []), ...(map.bridges ?? [])];
-}
-
-function fordRects(map: (typeof MAPS)[MapKey]) {
-  return [...(map.ford ? [map.ford] : []), ...(map.fords ?? [])];
 }
 
 function drawRoundedRect(
@@ -112,15 +115,41 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
     const imagesRef = useRef<Record<string, HTMLImageElement>>({});
     const draggingRef = useRef<
       | {
-          type: "formation" | "rotate" | "camera" | "obstacle";
+          type:
+            | "formation"
+            | "rotate"
+            | "camera"
+            | "touch-camera"
+            | "obstacle";
           regiment?: Regiment;
           obstacle?: MapObstacle;
           lastX: number;
           lastY: number;
+          startX?: number;
+          startY?: number;
+          moved?: boolean;
         }
       | undefined
     >(undefined);
     const keysRef = useRef(new Set<string>());
+    const callbacksRef = useRef({ onSelection, onOverview, onEnd });
+    const scenarioRef = useRef({
+      mapKey,
+      playerArmy,
+      enemyArmy,
+      seed,
+      allowEnemyDeployment,
+      enemyStatMultiplier,
+    });
+    callbacksRef.current = { onSelection, onOverview, onEnd };
+    scenarioRef.current = {
+      mapKey,
+      playerArmy,
+      enemyArmy,
+      seed,
+      allowEnemyDeployment,
+      enemyStatMultiplier,
+    };
 
     useImperativeHandle(
       forwardedRef,
@@ -137,11 +166,24 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         setSpeed(speed: number) {
           if (engineRef.current) engineRef.current.speed = speed;
         },
+        zoomBy(factor: number) {
+          const camera = cameraRef.current;
+          camera.zoom = Math.max(0.62, Math.min(1.85, camera.zoom * factor));
+        },
         toggleInspect() {
           const engine = engineRef.current;
           if (!engine) return false;
           engine.inspect = !engine.inspect;
           return engine.inspect;
+        },
+        setFormation(formation: FormationKey) {
+          const engine = engineRef.current;
+          if (!engine?.selectedId) return false;
+          const changed = engine.setFormation(engine.selectedId, formation);
+          if (changed) {
+            callbacksRef.current.onSelection(engine.getSelection());
+          }
+          return changed;
         },
         getEngine() {
           return engineRef.current;
@@ -151,14 +193,15 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
     );
 
     useEffect(() => {
+      const scenario = scenarioRef.current;
       const engine = new BattleEngine({
-        mapKey,
-        playerArmy,
-        enemyArmy,
-        seed,
-        allowEnemyDeployment,
-        enemyStatMultiplier,
-        onEnd,
+        mapKey: scenario.mapKey,
+        playerArmy: scenario.playerArmy,
+        enemyArmy: scenario.enemyArmy,
+        seed: scenario.seed,
+        allowEnemyDeployment: scenario.allowEnemyDeployment,
+        enemyStatMultiplier: scenario.enemyStatMultiplier,
+        onEnd: (result) => callbacksRef.current.onEnd(result),
       });
       engineRef.current = engine;
       cameraRef.current = {
@@ -166,14 +209,20 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         y: WORLD_HEIGHT / 2,
         zoom: 1,
       };
-      onSelection(undefined);
-      onOverview(engine.getBattleOverview());
+      callbacksRef.current.onSelection(undefined);
+      callbacksRef.current.onOverview(engine.getBattleOverview());
 
       const sources = [
-        MAPS[mapKey].image,
-        ...Object.values(UNITS).map((unit) => unit.image),
-        ...MAPS[mapKey].obstacles.map((obstacle) => obstacle.image),
-        "/assets/tokens/arrow.png",
+        ...new Set([
+          MAPS[scenario.mapKey].image,
+          ...Object.values(UNITS).map((unit) => unit.image),
+          ...MAPS[scenario.mapKey].obstacles.map((obstacle) => obstacle.image),
+          ...terrainFeatures(MAPS[scenario.mapKey]).flatMap((feature) =>
+            feature.image ? [feature.image] : [],
+          ),
+          "/assets/tokens/arrow.png",
+          "/assets/tokens/javelin.png",
+        ]),
       ];
       let cancelled = false;
       Promise.all(
@@ -191,18 +240,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       return () => {
         cancelled = true;
       };
-    }, [
-      scenarioKey,
-      mapKey,
-      playerArmy,
-      enemyArmy,
-      seed,
-      allowEnemyDeployment,
-      enemyStatMultiplier,
-      onEnd,
-      onOverview,
-      onSelection,
-    ]);
+    }, [scenarioKey]);
 
     useEffect(() => {
       const canvas = canvasRef.current;
@@ -215,20 +253,32 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       let viewWidth = 1;
       let viewHeight = 1;
       let baseScale = 1;
+      let resizeFrame = 0;
 
-      const resize = () => {
+      const applyResize = () => {
         const bounds = canvas.getBoundingClientRect();
         const density = Math.min(2, window.devicePixelRatio || 1);
         viewWidth = Math.max(1, bounds.width);
         viewHeight = Math.max(1, bounds.height);
-        canvas.width = Math.round(viewWidth * density);
-        canvas.height = Math.round(viewHeight * density);
+        const nextWidth = Math.round(viewWidth * density);
+        const nextHeight = Math.round(viewHeight * density);
+        if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
+          canvas.width = nextWidth;
+          canvas.height = nextHeight;
+        }
         context.setTransform(density, 0, 0, density, 0, 0);
         baseScale = Math.min(viewWidth / WORLD_WIDTH, viewHeight / WORLD_HEIGHT);
       };
-      const observer = new ResizeObserver(resize);
+      const scheduleResize = () => {
+        if (resizeFrame) return;
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = 0;
+          applyResize();
+        });
+      };
+      const observer = new ResizeObserver(scheduleResize);
       observer.observe(canvas);
-      resize();
+      applyResize();
 
       const worldFromClient = (clientX: number, clientY: number) => {
         const bounds = canvas.getBoundingClientRect();
@@ -259,53 +309,26 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         context.save();
         context.lineWidth = 3;
         context.setLineDash([12, 8]);
-        if (map.water) {
-          context.fillStyle = "rgba(39, 116, 171, .18)";
-          context.strokeStyle = "rgba(30, 83, 123, .82)";
-          context.fillRect(
-            map.water.x,
-            map.water.y,
-            map.water.width,
-            map.water.height,
-          );
-          context.strokeRect(
-            map.water.x,
-            map.water.y,
-            map.water.width,
-            map.water.height,
-          );
-        }
-        for (const bridge of bridgeRects(map)) {
-          context.fillStyle = "rgba(229, 187, 89, .24)";
-          context.strokeStyle = "#89621d";
-          context.fillRect(
-            bridge.x,
-            bridge.y,
-            bridge.width,
-            bridge.height,
-          );
-          context.strokeRect(
-            bridge.x,
-            bridge.y,
-            bridge.width,
-            bridge.height,
-          );
-        }
-        for (const ford of fordRects(map)) {
-          context.fillStyle = "rgba(118, 197, 211, .24)";
-          context.strokeStyle = "#3e7881";
-          context.fillRect(
-            ford.x,
-            ford.y,
-            ford.width,
-            ford.height,
-          );
-          context.strokeRect(
-            ford.x,
-            ford.y,
-            ford.width,
-            ford.height,
-          );
+        for (const feature of terrainFeatures(map)) {
+          context.fillStyle =
+            feature.kind === "water"
+              ? "rgba(39, 116, 171, .18)"
+              : feature.kind === "bridge"
+                ? "rgba(229, 187, 89, .24)"
+                : feature.kind === "marsh"
+                  ? "rgba(129, 126, 66, .24)"
+                  : "rgba(118, 197, 211, .24)";
+          context.strokeStyle =
+            feature.kind === "water"
+              ? "rgba(30, 83, 123, .82)"
+              : feature.kind === "bridge"
+                ? "#89621d"
+                : feature.kind === "marsh"
+                  ? "#6f6a36"
+                  : "#3e7881";
+          traceTerrainShape(context, feature.shape);
+          context.fill();
+          context.stroke();
         }
         if (map.hill) {
           context.beginPath();
@@ -368,19 +391,25 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             map.hill.y - map.hill.radiusY + 34,
           );
         }
-        for (const ford of fordRects(map)) {
-          context.fillStyle = "rgba(41, 132, 158, .08)";
-          context.fillRect(
-            ford.x,
-            ford.y,
-            ford.width,
-            ford.height,
-          );
-          context.fillStyle = "rgba(34, 91, 107, .82)";
+        for (const feature of terrainFeatures(map).filter(
+          (candidate) =>
+            candidate.kind === "ford" || candidate.kind === "marsh",
+        )) {
+          const bounds = terrainShapeBounds(feature.shape);
+          context.fillStyle =
+            feature.kind === "marsh"
+              ? "rgba(118, 113, 55, .08)"
+              : "rgba(41, 132, 158, .08)";
+          traceTerrainShape(context, feature.shape);
+          context.fill();
+          context.fillStyle =
+            feature.kind === "marsh"
+              ? "rgba(91, 83, 37, .82)"
+              : "rgba(34, 91, 107, .82)";
           context.fillText(
-            "浅滩 · 移速 ↓",
-            ford.x + ford.width / 2,
-            ford.y + 38,
+            feature.kind === "marsh" ? "浅沼 · 移速 ↓" : "浅滩 · 移速 ↓",
+            bounds.x + bounds.width / 2,
+            bounds.y + 38,
           );
         }
         context.restore();
@@ -490,6 +519,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
 
       const drawProjectiles = (engine: BattleEngine) => {
         const arrow = imagesRef.current["/assets/tokens/arrow.png"];
+        const javelin = imagesRef.current["/assets/tokens/javelin.png"];
         for (const projectile of engine.projectiles) {
           context.save();
           context.translate(projectile.x, projectile.y);
@@ -505,8 +535,18 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.lineTo(-11, 0);
             context.stroke();
           }
-          if (arrow) {
-            context.drawImage(arrow, -13, -2.5, 26, 5);
+          const projectileImage =
+            projectile.kind === "javelin" ? javelin : arrow;
+          if (projectileImage) {
+            const width = projectile.kind === "javelin" ? 34 : 26;
+            const height = projectile.kind === "javelin" ? 8 : 5;
+            context.drawImage(
+              projectileImage,
+              -width / 2,
+              -height / 2,
+              width,
+              height,
+            );
           } else {
             context.strokeStyle = "#26211d";
             context.lineWidth = 2;
@@ -544,7 +584,11 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.fillStyle = `rgba(87, 55, 31, ${life})`;
             context.font = '800 18px "KaiTi", "STKaiti", serif';
             context.textAlign = "center";
-            context.fillText(`冲击 ${Math.round(impact.force)}`, 0, -22);
+            context.fillText(
+              `冲击 ${Math.round(impact.force)} / 稳定 ${Math.round(impact.stability)}`,
+              0,
+              -22,
+            );
           }
           context.restore();
         }
@@ -578,6 +622,33 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           context.strokeText(text, x, y);
           context.fillStyle = style.color;
           context.fillText(text, x, y);
+          context.restore();
+        }
+      };
+
+      const drawBattleNotices = (engine: BattleEngine) => {
+        const visible = engine.notices.slice(-2);
+        for (let index = 0; index < visible.length; index += 1) {
+          const notice = visible[index];
+          const life = Math.max(0, notice.ttl / notice.maxTtl);
+          const width = Math.max(1, Math.min(520, viewWidth - 28));
+          const height = 42;
+          const x = (viewWidth - width) / 2;
+          const y = 18 + index * 48;
+          context.save();
+          context.globalAlpha = Math.min(1, life * 2.2);
+          context.fillStyle = "rgba(255, 244, 194, .94)";
+          context.strokeStyle =
+            notice.team === "player" ? "#286aa4" : "#a64232";
+          context.lineWidth = 3;
+          drawRoundedRect(context, x, y, width, height, 8);
+          context.fill();
+          context.stroke();
+          context.fillStyle = "#604316";
+          context.font = '900 19px "KaiTi", "STKaiti", serif';
+          context.textAlign = "center";
+          context.textBaseline = "middle";
+          context.fillText(notice.text, viewWidth / 2, y + height / 2);
           context.restore();
         }
       };
@@ -690,10 +761,13 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
               ? definition.image
               : UNITS[definition.baseType].image;
           const image = imagesRef.current[imageSource];
-          const cavalry = definition.baseType === "cavalry";
+          const cavalry =
+            definition.baseType === "cavalry" ||
+            definition.baseType === "horseArcher";
+          const elephant = definition.baseType === "warElephant";
           const commanderScale = soldier.isCommander ? 1.28 : 1;
-          const width = (cavalry ? 35 : 22) * commanderScale;
-          const height = (cavalry ? 43 : 36) * commanderScale;
+          const width = (elephant ? 64 : cavalry ? 35 : 22) * commanderScale;
+          const height = (elephant ? 72 : cavalry ? 43 : 36) * commanderScale;
           const selected = regiment.id === engine.selectedId;
           const teamColor = regiment.team === "player" ? "#2465ac" : "#b54232";
           const attackOffset =
@@ -801,6 +875,25 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             drawRoundedRect(context, -width / 2, -height / 2, width, height, 3);
             context.fill();
           }
+          if (engine.hasWarDrumSupport(regiment, soldier)) {
+            const pulse = 7 + Math.sin(engine.elapsed * 5 + soldier.id) * 0.7;
+            context.save();
+            context.rotate(-(soldier.facing + Math.PI / 2));
+            context.translate(width / 2 + 6, -height / 2 - 8);
+            context.fillStyle = "rgba(255, 235, 154, .96)";
+            context.strokeStyle = "#79551a";
+            context.lineWidth = 1.5;
+            context.beginPath();
+            context.arc(0, 0, pulse, 0, Math.PI * 2);
+            context.fill();
+            context.stroke();
+            context.fillStyle = "#674315";
+            context.font = '900 8px "KaiTi", "STKaiti", serif';
+            context.textAlign = "center";
+            context.textBaseline = "middle";
+            context.fillText("鼓", 0, 0.5);
+            context.restore();
+          }
           if (soldier.isCommander) {
             context.fillStyle = "#f2bd3b";
             context.strokeStyle = "#6f421b";
@@ -851,25 +944,92 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.textBaseline = "middle";
             context.fillText(label, regiment.x, labelY + 15, labelWidth - 14);
           }
-          if (definition.range) {
-            context.strokeStyle = "rgba(37, 83, 128, .68)";
-            context.fillStyle = "rgba(80, 145, 194, .08)";
+          const warDrumRange =
+            regiment.type === "warDrum" ? WAR_DRUM_AURA_RADIUS : 0;
+          const displayedRange = warDrumRange || selection.effectiveRange;
+          if (definition.range || warDrumRange) {
+            context.strokeStyle = warDrumRange
+              ? "rgba(151, 105, 25, .82)"
+              : "rgba(37, 83, 128, .68)";
+            context.fillStyle = warDrumRange
+              ? "rgba(226, 177, 61, .12)"
+              : "rgba(80, 145, 194, .08)";
             context.lineWidth = 3;
             context.setLineDash([12, 8]);
             context.beginPath();
             context.arc(
               regiment.x,
               regiment.y,
-              selection.effectiveRange,
+              displayedRange,
               0,
               Math.PI * 2,
             );
             context.fill();
             context.stroke();
+            if (warDrumRange) {
+              context.setLineDash([]);
+              context.font = '800 20px "KaiTi", "STKaiti", serif';
+              context.textAlign = "center";
+              context.textBaseline = "bottom";
+              context.lineWidth = 5;
+              context.strokeStyle = "rgba(255, 247, 218, .94)";
+              context.strokeText(
+                `战鼓光环 ${warDrumRange}`,
+                regiment.x,
+                regiment.y - warDrumRange - 10,
+              );
+              context.fillStyle = "#855d18";
+              context.fillText(
+                `战鼓光环 ${warDrumRange}`,
+                regiment.x,
+                regiment.y - warDrumRange - 10,
+              );
+            }
           }
           const target = engine.regiments.find(
             (candidate) => candidate.id === regiment.targetId,
           );
+          if (regiment.moveOrder) {
+            const destination = regiment.moveOrder;
+            context.strokeStyle = "#2d73b7";
+            context.lineWidth = 4;
+            context.setLineDash([14, 9]);
+            context.beginPath();
+            context.moveTo(regiment.x, regiment.y);
+            context.lineTo(destination.x, destination.y);
+            context.stroke();
+            context.setLineDash([]);
+            context.beginPath();
+            context.arc(destination.x, destination.y, 28, 0, Math.PI * 2);
+            context.stroke();
+            context.globalAlpha = 0.52;
+            const destinationFormation = {
+              ...regiment,
+              x: destination.x,
+              y: destination.y,
+            };
+            const living = regiment.soldiers.filter((soldier) => soldier.alive);
+            for (let index = 0; index < living.length; index += 1) {
+              const slot = formationSlotPosition(destinationFormation, index);
+              const radius = definition.collisionRadius * 0.58;
+              context.strokeRect(
+                slot.x - radius,
+                slot.y - radius,
+                radius * 2,
+                radius * 2,
+              );
+            }
+            context.globalAlpha = 1;
+            context.fillStyle = "#235b91";
+            context.font = '900 18px "KaiTi", "STKaiti", serif';
+            context.textAlign = "center";
+            context.textBaseline = "bottom";
+            context.fillText(
+              regiment.moveOrderArrived ? "坚守地点" : "移动到此",
+              destination.x,
+              destination.y - 36,
+            );
+          }
           if (target && regiment.orderedTargetId === target.id) {
             context.strokeStyle = "#d07b24";
             context.lineWidth = 4;
@@ -936,6 +1096,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.fillStyle = "#f3ead2";
             context.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
           }
+          drawTerrainComponents(context, engine.map, imagesRef.current);
           drawTerrainCues(engine.map);
           drawMapObstacles(engine, engine.map);
           drawDeployment(engine);
@@ -947,10 +1108,11 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           drawDamageNumbers(engine);
           drawMoraleStatus(engine);
           context.restore();
+          drawBattleNotices(engine);
 
           if (timestamp - lastSelectionUpdate > 160) {
-            onSelection(engine.getSelection());
-            onOverview(engine.getBattleOverview());
+            callbacksRef.current.onSelection(engine.getSelection());
+            callbacksRef.current.onOverview(engine.getBattleOverview());
             lastSelectionUpdate = timestamp;
           }
         }
@@ -960,8 +1122,45 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       const pointerDown = (event: PointerEvent) => {
         const engine = engineRef.current;
         if (!engine) return;
-        canvas.setPointerCapture(event.pointerId);
-        if (event.button === 1 || event.button === 2) {
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {
+          // Older touch browsers can omit pointer capture while still sending events.
+        }
+        const point = worldFromClient(event.clientX, event.clientY);
+        const selected = engine.regiments.find(
+          (candidate) => candidate.id === engine.selectedId,
+        );
+        if (event.button === 2 && engine.phase === "battle") {
+          consumeBattlefieldGesture(event);
+          if (selected?.team === "player") {
+            const clickedRegiment = engine.regimentAt(point, "enemy");
+            if (
+              clickedRegiment?.team === "enemy" &&
+              engine.issueAttackOrder(selected.id, clickedRegiment.id)
+            ) {
+              engine.selectedId = selected.id;
+            } else {
+              engine.issueMoveOrder(selected.id, point);
+            }
+            callbacksRef.current.onSelection(engine.getSelection());
+          }
+          return;
+        }
+        if (event.pointerType === "touch" && engine.phase === "battle") {
+          consumeBattlefieldGesture(event);
+          draggingRef.current = {
+            type: "touch-camera",
+            lastX: event.clientX,
+            lastY: event.clientY,
+            startX: event.clientX,
+            startY: event.clientY,
+            moved: false,
+          };
+          return;
+        }
+        if (isCameraPointerButton(event.button)) {
+          consumeBattlefieldGesture(event);
           draggingRef.current = {
             type: "camera",
             lastX: event.clientX,
@@ -969,14 +1168,11 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           };
           return;
         }
-        const point = worldFromClient(event.clientX, event.clientY);
         const selectableTeam: Team | undefined =
-          engine.phase === "deployment" && !allowEnemyDeployment
+          engine.phase === "deployment" &&
+          !scenarioRef.current.allowEnemyDeployment
             ? "player"
             : undefined;
-        const selected = engine.regiments.find(
-          (candidate) => candidate.id === engine.selectedId,
-        );
         if (
           engine.phase === "deployment" &&
           selected &&
@@ -992,12 +1188,15 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           };
           return;
         }
-        if (engine.phase === "deployment" && allowEnemyDeployment) {
+        if (
+          engine.phase === "deployment" &&
+          scenarioRef.current.allowEnemyDeployment
+        ) {
           const obstacle = engine.obstacleAt(point);
           if (obstacle) {
             engine.selectedId = undefined;
             engine.selectedObstacleName = obstacle.name;
-            onSelection(undefined);
+            callbacksRef.current.onSelection(undefined);
             draggingRef.current = {
               type: "obstacle",
               obstacle,
@@ -1009,9 +1208,21 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         }
         const regiment = engine.regimentAt(point, selectableTeam);
         if (!regiment) {
+          if (event.pointerType === "touch") {
+            consumeBattlefieldGesture(event);
+            draggingRef.current = {
+              type: "touch-camera",
+              lastX: event.clientX,
+              lastY: event.clientY,
+              startX: event.clientX,
+              startY: event.clientY,
+              moved: false,
+            };
+            return;
+          }
           engine.selectedId = undefined;
           engine.selectedObstacleName = undefined;
-          onSelection(undefined);
+          callbacksRef.current.onSelection(undefined);
           return;
         }
         if (
@@ -1021,12 +1232,12 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           engine.issueAttackOrder(selected.id, regiment.id)
         ) {
           engine.selectedId = selected.id;
-          onSelection(engine.getSelection());
+          callbacksRef.current.onSelection(engine.getSelection());
           return;
         }
         engine.selectedObstacleName = undefined;
         engine.selectedId = regiment.id;
-        onSelection(engine.getSelection());
+        callbacksRef.current.onSelection(engine.getSelection());
         if (engine.phase !== "deployment") return;
         draggingRef.current = {
           type: "formation",
@@ -1040,7 +1251,16 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         const engine = engineRef.current;
         const dragging = draggingRef.current;
         if (!engine || !dragging) return;
-        if (dragging.type === "camera") {
+        if (dragging.type === "camera" || dragging.type === "touch-camera") {
+          consumeBattlefieldGesture(event);
+          if (dragging.type === "touch-camera" && !dragging.moved) {
+            dragging.moved =
+              Math.hypot(
+                event.clientX - (dragging.startX ?? event.clientX),
+                event.clientY - (dragging.startY ?? event.clientY),
+              ) >= 8;
+            if (!dragging.moved) return;
+          }
           const camera = cameraRef.current;
           const scale = baseScale * camera.zoom;
           camera.x -= (event.clientX - dragging.lastX) / scale;
@@ -1067,20 +1287,69 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             Math.atan2(point.y - dragging.regiment.y, point.x - dragging.regiment.x),
           );
         }
-        onSelection(engine.getSelection());
+        callbacksRef.current.onSelection(engine.getSelection());
       };
 
-      const pointerUp = () => {
+      const pointerUp = (event: PointerEvent) => {
+        const dragging = draggingRef.current;
+        if (dragging?.type === "camera" || dragging?.type === "touch-camera") {
+          consumeBattlefieldGesture(event);
+        }
+        if (
+          event.type === "pointerup" &&
+          dragging?.type === "touch-camera" &&
+          !dragging.moved
+        ) {
+          const engine = engineRef.current;
+          if (engine) {
+            const point = worldFromClient(event.clientX, event.clientY);
+            const selected = engine.regiments.find(
+              (candidate) => candidate.id === engine.selectedId,
+            );
+            const selectableTeam: Team | undefined =
+              engine.phase === "deployment" &&
+              !scenarioRef.current.allowEnemyDeployment
+                ? "player"
+                : undefined;
+            const clickedRegiment = engine.regimentAt(point, selectableTeam);
+            if (
+              engine.phase === "battle" &&
+              selected?.team === "player" &&
+              clickedRegiment?.team === "enemy" &&
+              engine.issueAttackOrder(selected.id, clickedRegiment.id)
+            ) {
+              engine.selectedId = selected.id;
+            } else if (clickedRegiment) {
+              engine.selectedId = clickedRegiment.id;
+            } else if (engine.phase === "battle" && selected?.team === "player") {
+              engine.issueMoveOrder(selected.id, point);
+            } else {
+              engine.selectedId = undefined;
+              engine.selectedObstacleName = undefined;
+            }
+            callbacksRef.current.onSelection(engine.getSelection());
+          }
+        }
         draggingRef.current = undefined;
       };
 
       const wheel = (event: WheelEvent) => {
-        event.preventDefault();
+        consumeBattlefieldGesture(event);
         const camera = cameraRef.current;
         camera.zoom = Math.max(
           0.62,
           Math.min(1.85, camera.zoom * Math.exp(-event.deltaY * 0.0012)),
         );
+      };
+
+      const auxiliaryMouse = (event: MouseEvent) => {
+        if (isCameraPointerButton(event.button)) {
+          consumeBattlefieldGesture(event);
+        }
+      };
+
+      const contextMenu = (event: MouseEvent) => {
+        consumeBattlefieldGesture(event);
       };
 
       const keyDown = (event: KeyboardEvent) => {
@@ -1105,23 +1374,29 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       canvas.addEventListener("pointerup", pointerUp);
       canvas.addEventListener("pointercancel", pointerUp);
       canvas.addEventListener("wheel", wheel, { passive: false });
-      canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+      canvas.addEventListener("mousedown", auxiliaryMouse);
+      canvas.addEventListener("auxclick", auxiliaryMouse);
+      canvas.addEventListener("contextmenu", contextMenu);
       window.addEventListener("keydown", keyDown);
       window.addEventListener("keyup", keyUp);
       frame = requestAnimationFrame(render);
 
       return () => {
         cancelAnimationFrame(frame);
+        if (resizeFrame) cancelAnimationFrame(resizeFrame);
         observer.disconnect();
         canvas.removeEventListener("pointerdown", pointerDown);
         canvas.removeEventListener("pointermove", pointerMove);
         canvas.removeEventListener("pointerup", pointerUp);
         canvas.removeEventListener("pointercancel", pointerUp);
         canvas.removeEventListener("wheel", wheel);
+        canvas.removeEventListener("mousedown", auxiliaryMouse);
+        canvas.removeEventListener("auxclick", auxiliaryMouse);
+        canvas.removeEventListener("contextmenu", contextMenu);
         window.removeEventListener("keydown", keyDown);
         window.removeEventListener("keyup", keyUp);
       };
-    }, [allowEnemyDeployment, onEnd, onOverview, onSelection, scenarioKey]);
+    }, [scenarioKey]);
 
     return (
       <canvas
