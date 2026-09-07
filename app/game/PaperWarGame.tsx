@@ -35,18 +35,67 @@ import {
 import {
   FORMATION_OPTIONS,
   formationAllowed,
+  type BattleEvent,
   type BattleOverview,
   type BattleResult,
   type FormationKey,
   type RegimentBattleResult,
   type SelectionView,
 } from "./engine";
+import {
+  buildRegimentSpotlight,
+  buildTacticalDiagnostics,
+} from "./battleAnalysis";
 import { terrainFeatures } from "./terrain";
 import { drawTerrainComponents } from "./terrainCanvas";
 import "./game.css";
 
 type Screen = "menu" | "builder" | "sandbox" | "battlefield" | "result";
 type Mode = "campaign" | "sandbox";
+
+const UNIT_GROUPS = [
+  { key: "all", label: "全部", units: UNIT_ORDER },
+  { key: "infantry", label: "步兵", units: ["swordShield", "spearShield", "greatsword"] },
+  { key: "ranged", label: "远程", units: ["archer", "skirmisher", "ballista"] },
+  { key: "mounted", label: "骑兵与战象", units: ["cavalry", "horseArcher", "lassoCavalry", "warElephant"] },
+  { key: "support", label: "支援", units: ["warDrum", "strategist"] },
+  { key: "heroes", label: "主帅", units: ["heroInfantry", "heroArcher", "heroCavalry"] },
+];
+
+function UnitGroupPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <nav className="unit-group-picker" aria-label="兵种分类">
+      {UNIT_GROUPS.map((group) => (
+        <button key={group.key} aria-pressed={value === group.key} onClick={() => onChange(group.key)}>
+          {group.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+function UnitDetailsDialog({ type, onClose }: { type: UnitKey; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      dialog?.close();
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+  return (
+    <dialog ref={dialogRef} className="unit-details-dialog" aria-label={`${UNITS[type].name}详情`} onCancel={onClose}>
+      <header>
+        <strong>兵种详情</strong>
+        <button autoFocus onClick={onClose} aria-label="关闭兵种详情">关闭 ×</button>
+      </header>
+      <UnitCard type={type} fullDetails />
+    </dialog>
+  );
+}
 
 interface Scenario {
   key: string;
@@ -171,7 +220,10 @@ const INITIAL_PLAYER_COUNTS: ArmyCounts = {
   greatsword: 1,
   archer: 1,
   skirmisher: 0,
+  strategist: 0,
   warDrum: 0,
+  ballista: 0,
+  lassoCavalry: 0,
   horseArcher: 0,
   cavalry: 1,
   warElephant: 0,
@@ -186,7 +238,10 @@ const INITIAL_ENEMY_COUNTS: ArmyCounts = {
   greatsword: 0,
   archer: 1,
   skirmisher: 0,
+  strategist: 0,
   warDrum: 0,
+  ballista: 0,
+  lassoCavalry: 0,
   horseArcher: 0,
   cavalry: 1,
   warElephant: 0,
@@ -302,12 +357,22 @@ function StatPill({
   tone?: "red" | "blue" | "gold";
   help?: string;
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
   return (
     <span
       className={`stat-pill ${tone ? `stat-pill--${tone}` : ""} ${
         help ? "stat-help" : ""
-      }`}
+      } ${helpOpen ? "is-help-open" : ""}`}
       tabIndex={help ? 0 : undefined}
+      role={help ? "button" : undefined}
+      aria-expanded={help ? helpOpen : undefined}
+      onClick={help ? () => setHelpOpen(!helpOpen) : undefined}
+      onKeyDown={help ? (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          setHelpOpen(!helpOpen);
+        }
+      } : undefined}
     >
       <small>{label}</small>
       <strong>{value}</strong>
@@ -329,8 +394,16 @@ function SelectionStat({
   value: string | number;
   help: string;
 }) {
+  const [helpOpen, setHelpOpen] = useState(false);
   return (
-    <span className="stat-help" tabIndex={0}>
+    <span className={`stat-help ${helpOpen ? "is-help-open" : ""}`} tabIndex={0} role="button" aria-expanded={helpOpen}
+      onClick={() => setHelpOpen(!helpOpen)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          setHelpOpen(!helpOpen);
+        }
+      }}>
       {label} <b>{value}</b>
       <span className="stat-tooltip" role="tooltip">
         {help}
@@ -345,14 +418,17 @@ function UnitCard({
   disabled,
   actionLabel,
   compact = false,
+  fullDetails = false,
 }: {
   type: UnitKey;
   action?: () => void;
   disabled?: boolean;
   actionLabel?: string;
   compact?: boolean;
+  fullDetails?: boolean;
 }) {
   const unit = UNITS[type];
+  const [expanded, setExpanded] = useState(false);
   return (
     <article className={`unit-card ${compact ? "unit-card--compact" : ""}`}>
       <div className="unit-card__head">
@@ -368,6 +444,10 @@ function UnitCard({
       </div>
       {!compact && (
         <>
+          {!fullDetails && <button className="unit-card__details-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? "收起详情" : "属性与技能"}
+          </button>}
+          <div className={`unit-card__details ${expanded || fullDetails ? "is-open" : ""}`}>
           <div className="stat-grid">
             <StatPill
               label="生命"
@@ -469,6 +549,7 @@ function UnitCard({
               </article>
             ))}
           </div>
+          </div>
         </>
       )}
       {action ? (
@@ -503,9 +584,9 @@ function FormationStrip({
           0,
         );
         return (
+          <div className="formation-entry" key={item.id}>
           <button
             className={`formation-chip ${item.id === selectedId ? "is-selected" : ""}`}
-            key={item.id}
             onClick={() => onSelect(item.id)}
           >
             <img src={unit.image} alt="" />
@@ -517,10 +598,10 @@ function FormationStrip({
                 {unit.soldiers} 人 · 强化 {levels}/3
               </small>
             </span>
+          </button>
             {onRemove ? (
-              <i
-                role="button"
-                tabIndex={0}
+              <button
+                className="formation-remove"
                 aria-label={`移除${unit.name}`}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -528,31 +609,79 @@ function FormationStrip({
                 }}
               >
                 ×
-              </i>
+              </button>
             ) : null}
-          </button>
+          </div>
         );
       })}
     </div>
   );
 }
 
+function BattleEventFeed({ events }: { events: BattleEvent[] }) {
+  const visible = [...events].reverse().slice(0, 6);
+  return (
+    <section className="battle-event-feed" aria-live="polite">
+      <header>
+        <span>实时战报</span>
+        <small>{visible.length ? "关键事件自动合并" : "等待接战"}</small>
+      </header>
+      {visible.length ? (
+        <div>
+          {visible.map((event) => (
+            <article
+              key={event.id}
+              className={`battle-event battle-event--${event.team} battle-event--${event.kind}`}
+            >
+              <time>
+                {Math.floor(event.time / 60)}:
+                {Math.floor(event.time % 60)
+                  .toString()
+                  .padStart(2, "0")}
+              </time>
+              <span>
+                <b>{event.headline}</b>
+                <small>{event.detail}</small>
+              </span>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <p>冲锋、枪阵反击、背后射击、侧后突袭与溃逃会记录在这里。</p>
+      )}
+    </section>
+  );
+}
+
 function SelectionPanel({
   selection,
+  events,
   onFormationChange,
   onDeselect,
 }: {
   selection?: SelectionView;
+  events: BattleEvent[];
   onFormationChange: (formation: FormationKey) => void;
   onDeselect: () => void;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   if (!selection) {
     return (
-      <aside className="selection-panel selection-panel--empty">
-        <span className="selection-panel__pin">检视</span>
-        <h3>点击一名士兵</h3>
-        <p>选择军团后，这里会实时显示生命、士气、命中、AI 状态与当前目标。</p>
+      <aside
+        className={`selection-panel selection-panel--empty ${
+          events.length ? "selection-panel--has-events" : ""
+        }`}
+      >
+        <details className="mobile-battle-events">
+          <summary>战报 · {events.length ? events[events.length - 1].headline : "等待接战"}</summary>
+          <BattleEventFeed events={events} />
+        </details>
+        <div className="desktop-battle-events"><BattleEventFeed events={events} /></div>
+        <div className="selection-empty-copy">
+          <span className="selection-panel__pin">检视</span>
+          <h3>点击一名士兵</h3>
+          <p>选择军团后，这里会实时显示生命、士气、命中、AI 状态与当前目标。</p>
+        </div>
       </aside>
     );
   }
@@ -567,6 +696,8 @@ function SelectionPanel({
         ? regiment.heroFrenzy
         : definition.passiveSkill?.key === "warDrumAura"
           ? regiment.morale > 0 && selection.alive > 0
+          : definition.passiveSkill?.key === "grandStrategy"
+            ? selection.commanderAlive
         : false;
   return (
     <aside className="selection-panel">
@@ -583,6 +714,7 @@ function SelectionPanel({
           取消选择 ×
         </button>
       </div>
+      <div className="desktop-battle-events"><BattleEventFeed events={events} /></div>
       <div className="selection-title">
         <img src={definition.image} alt="" />
         <div>
@@ -675,7 +807,7 @@ function SelectionPanel({
         <SelectionStat
           label="当前命中"
           value={`${selection.hitChance}%`}
-          help="当前命中已计入目标闪避、体力、敌我属性倍率、高地、战鼓和目标阵型。战鼓按范围内实际受益士兵比例显示平均修正；普通结果限制在 25%—95%。"
+          help="当前命中已计入目标闪避、体力、敌我属性倍率、高地、战鼓和目标阵型。普通结果限制在 25%—95%。"
         />
         {selection.supportAccuracyBonus > 0 ? (
           <SelectionStat
@@ -685,9 +817,13 @@ function SelectionPanel({
           />
         ) : null}
         <SelectionStat
-          label="当前近伤"
+          label={regiment.type === "strategist" ? "亲卫近伤" : "当前近伤"}
           value={Math.round(selection.effectiveMeleeDamage)}
-          help="当前每次近战的原始伤害，已计入伤害强化、敌我属性倍率与平均体力；命中后还会结算克制、护甲、盾牌和高地。"
+          help={
+            regiment.type === "strategist"
+              ? "这是二十名亲卫的近战伤害；军师本人攻击力为 0，也不会发动步兵主帅的剑术。"
+              : "当前每次近战的原始伤害，已计入伤害强化、敌我属性倍率与平均体力；命中后还会结算克制、护甲、盾牌和高地。"
+          }
         />
         <SelectionStat
           label="当前穿甲"
@@ -774,14 +910,52 @@ function SelectionPanel({
         ) : null}
         {definition.ammo ? (
           <SelectionStat
-            label={definition.key === "skirmisher" ? "剩余标枪" : "剩余箭矢"}
+            label={
+              definition.key === "skirmisher"
+                ? "剩余标枪"
+                : definition.key === "lassoCavalry"
+                  ? "剩余套索"
+                : definition.key === "ballista"
+                  ? "剩余重弩"
+                  : "剩余箭矢"
+            }
             value={`${regiment.ammo}/${definition.ammo * definition.soldiers}`}
             help={
               definition.key === "skirmisher"
                 ? "每名散兵独立携带 5 支标枪。全团标枪耗尽后才会改用短矛近战。"
+                : definition.key === "lassoCavalry"
+                  ? "每名骑兵独立携带 6 根套索。成功命中消耗一根，完整流程结束后有 5 秒冷却；全团套索耗尽后才会近战。"
+                : definition.key === "ballista"
+                  ? "每名炮组携带 12 枚重弩。耗尽后弩炮不会移动或进入近战。"
                 : "每名射手独立携带 40 支箭。个人弹药耗尽或无法脱离近敌时会改用较弱近战武器。"
             }
           />
+        ) : null}
+        {definition.key === "lassoCavalry" ? (
+          <>
+            <SelectionStat
+              label="套索状态"
+              value={
+                regiment.lassoTargetSoldierId
+                  ? regiment.mode === "套索脱离"
+                    ? `${regiment.soldiers.filter((soldier) => soldier.alive && soldier.lassoTargetSoldierId).length} 人反向拖离`
+                    : regiment.mode === "套索押送"
+                    ? `${regiment.soldiers.filter((soldier) => soldier.alive && soldier.lassoTargetSoldierId).length} 人押送友军`
+                    : regiment.mode === "套索围杀"
+                      ? `${regiment.soldiers.filter((soldier) => soldier.alive && soldier.lassoTargetSoldierId).length} 人各自围杀`
+                      : "寻找目标"
+                  : regiment.mode === "套索整备"
+                    ? "整备中"
+                    : "寻找目标"
+              }
+              help="每名骑兵预留并追踪最近的不同目标。命中者单独反向拖离；有近战友军时押送，没有友军时只攻击自己已经拖出的目标。"
+            />
+            <SelectionStat
+              label="本场捕获"
+              value={regiment.lassoCaptures}
+              help="套索成功套住敌方个体的总次数。套索超距、持续时间结束或牵引者溃败后会断开；持绳者随后独立整备 5 秒。"
+            />
+          </>
         ) : null}
         {!definition.range || definition.baseType === "horseArcher" ? (
           <>
@@ -862,6 +1036,8 @@ function SelectionPanel({
                 ? "等待半数触发"
                 : definition.passiveSkill.key === "warDrumAura"
                   ? "等待友军进入范围"
+                  : definition.passiveSkill.key === "grandStrategy"
+                    ? "等待战斗开始"
                   : "等待架枪"}
           </b>
           <span>{definition.passiveSkill.effect}</span>
@@ -890,7 +1066,10 @@ function SelectionPanel({
             ? `${regiment.moveOrderArrived ? "坚守" : "移动"} · ${Math.round(
                 regiment.moveOrder.x,
               )}, ${Math.round(regiment.moveOrder.y)}`
-            : `${selection.orderedTarget ? "手动锁定 · " : ""}${selection.targetName}`}
+            : selection.orderSource === "strategist" &&
+                regiment.strategistCommandText
+              ? `军师令 · ${regiment.strategistCommandText}`
+              : `${selection.orderedTarget ? "玩家锁定 · " : ""}${selection.targetName}`}
         </strong>
         {regiment.team === "player" && regiment.mode !== "部署" ? (
           <>
@@ -910,6 +1089,15 @@ function SelectionPanel({
         ) : null}
         {regiment.mode === "败退" ? <em>仅余 10% · 正在永久退出战场</em> : null}
         {regiment.mode === "重整" ? <em>幸存者正在重整旗鼓</em> : null}
+        {selection.orderSource === "strategist" &&
+        regiment.strategistCommandText ? (
+          <em>
+            执行状态：
+            {regiment.strategistCommandPhase === "moving"
+              ? "正在前往战术阵位"
+              : "已进入战术执行阶段"}
+          </em>
+        ) : null}
         {selection.rallyProtectionRemaining > 0 ? (
           <em>
             重整保护 {Math.ceil(selection.rallyProtectionRemaining)} 秒
@@ -943,9 +1131,11 @@ function SelectionPanel({
 function RegimentLedger({
   team,
   regiments,
+  result,
 }: {
   team: "player" | "enemy";
   regiments: RegimentBattleResult[];
+  result: BattleResult;
 }) {
   const damage = regiments.reduce(
     (sum, regiment) => sum + regiment.damageDealt,
@@ -964,51 +1154,251 @@ function RegimentLedger({
           {kills.toLocaleString("zh-CN")}
         </span>
       </header>
-      <div className="regiment-ledger__scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>兵团</th>
-              <th>造成伤害</th>
-              <th>击杀</th>
-              <th>击倒</th>
-              <th>冲锋命中</th>
-              <th>完整冲锋</th>
-              <th>攻击尝试</th>
-              <th>发箭</th>
-            </tr>
-          </thead>
-          <tbody>
-            {regiments.map((regiment, index) => {
-              const definition = UNITS[regiment.type];
-              return (
-                <tr key={regiment.id}>
-                  <td>
-                    <div className="regiment-result-unit">
-                      <img src={definition.image} alt="" />
+      <div className="regiment-ledger__list">
+        {regiments.map((regiment, index) => {
+          const definition = UNITS[regiment.type];
+          const events = result.events.filter(
+            (event) =>
+              event.sourceRegimentId === regiment.id ||
+              event.targetRegimentId === regiment.id,
+          );
+          return (
+            <details className="regiment-report" key={regiment.id}>
+              <summary>
+                <div className="regiment-result-unit">
+                  <img src={definition.image} alt="" />
+                  <span>
+                    <b>
+                      {index + 1}. {definition.name}
+                    </b>
+                    <small>
+                      幸存 {regiment.survivors}/{regiment.initialSoldiers} ·
+                      伤亡 {regiment.casualties}
+                    </small>
+                  </span>
+                </div>
+                <div className="regiment-report__summary-stats">
+                  {regiment.strategistEffect ? (
+                    <>
                       <span>
+                        <small>集中射击压制</small>
                         <b>
-                          {index + 1}. {definition.name}
+                          {regiment.strategistEffect.focusFireMoralePressure} 士气
                         </b>
-                        <small>
-                          幸存 {regiment.survivors}/{regiment.initialSoldiers} ·
-                          伤亡 {regiment.casualties}
-                        </small>
                       </span>
-                    </div>
-                  </td>
-                  <td>{regiment.damageDealt.toLocaleString("zh-CN")}</td>
-                  <td>{regiment.kills}</td>
-                  <td>{regiment.knockdowns}</td>
-                  <td>{regiment.chargeImpacts}</td>
-                  <td>{regiment.chargeCycles}</td>
-                  <td>{regiment.attackAttempts}</td>
-                  <td>{regiment.shotsFired}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                      <span>
+                        <small>多军团合击压制</small>
+                        <b>
+                          {regiment.strategistEffect.meleeMoralePressure} 士气
+                        </b>
+                      </span>
+                      <span>
+                        <small>迫使彻底溃败</small>
+                        <b>{regiment.strategistEffect.routedRegiments} 支</b>
+                      </span>
+                      <span>
+                        <small>追歼战果</small>
+                        <b>{regiment.strategistEffect.pursuitKills} 人</b>
+                      </span>
+                    </>
+                  ) : regiment.warDrumEffect ? (
+                    <>
+                      <span>
+                        <small>命中 +6 促成</small>
+                        <b>{regiment.warDrumEffect.accuracyHits} 次命中</b>
+                      </span>
+                      <span>
+                        <small>命中率额外伤害</small>
+                        <b>{regiment.warDrumEffect.accuracyDamage}</b>
+                      </span>
+                      <span>
+                        <small>命中率额外击杀</small>
+                        <b>{regiment.warDrumEffect.accuracyKills} 人</b>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        <small>伤害</small>
+                        <b>{regiment.damageDealt.toLocaleString("zh-CN")}</b>
+                      </span>
+                      <span>
+                        <small>击杀</small>
+                        <b>{regiment.kills}</b>
+                      </span>
+                      <span>
+                        <small>击倒</small>
+                        <b>{regiment.knockdowns}</b>
+                      </span>
+                    </>
+                  )}
+                </div>
+                <span className="regiment-report__toggle">展开完整战术细节</span>
+              </summary>
+              <div className="regiment-report__body">
+                <p className="regiment-report__spotlight">
+                  <b>本队表现</b>
+                  {buildRegimentSpotlight(regiment, result)}
+                </p>
+                <div className="regiment-report__metrics">
+                  {regiment.strategistEffect ? (
+                    <>
+                      <span>
+                        指挥时间 <b>{regiment.strategistEffect.commandSeconds} 秒</b>
+                      </span>
+                      <span>
+                        协调军令 <b>{regiment.strategistEffect.ordersIssued}</b>
+                      </span>
+                      <span>
+                        阵型调整 <b>{regiment.strategistEffect.formationChanges}</b>
+                      </span>
+                      <span>
+                        受指挥军团 <b>{regiment.strategistEffect.commandedRegiments}</b>
+                      </span>
+                      <span>
+                        放弃低收益行动{" "}
+                        <b>{regiment.strategistEffect.rejectedDecisions}</b>
+                      </span>
+                      {regiment.strategistEffect.lastRejectedReason ? (
+                        <span>
+                          最近放弃原因{" "}
+                          <b>{regiment.strategistEffect.lastRejectedReason}</b>
+                        </span>
+                      ) : null}
+                      <span>
+                        有效侧后合击{" "}
+                        <b>
+                          {regiment.strategistEffect.flankCompletions}/
+                          {regiment.strategistEffect.flankOrders}
+                        </b>
+                      </span>
+                      <span>
+                        背后命中 <b>{regiment.strategistEffect.rearHits}</b>
+                      </span>
+                      <span>
+                        集中射击{" "}
+                        <b>{regiment.strategistEffect.focusFireHits} 次</b>
+                      </span>
+                      <span>
+                        集中射击额外士气压制{" "}
+                        <b>
+                          {regiment.strategistEffect.focusFireMoralePressure}
+                        </b>
+                      </span>
+                      <span>
+                        多军团合击额外士气压制{" "}
+                        <b>{regiment.strategistEffect.meleeMoralePressure}</b>
+                      </span>
+                      <span>
+                        总额外士气压制{" "}
+                        <b>{regiment.strategistEffect.moralePressure}</b>
+                      </span>
+                      <span>
+                        迫使彻底溃败{" "}
+                        <b>{regiment.strategistEffect.routedRegiments} 支</b>
+                      </span>
+                      <span>
+                        追歼溃兵{" "}
+                        <b>
+                          {regiment.strategistEffect.pursuitKills}/
+                          {regiment.strategistEffect.pursuitOrders}
+                        </b>
+                      </span>
+                    </>
+                  ) : regiment.warDrumEffect ? (
+                    <>
+                      <span>
+                        +6 命中促成的额外命中{" "}
+                        <b>{regiment.warDrumEffect.accuracyHits}</b>
+                      </span>
+                      <span>
+                        这些命中实际造成伤害{" "}
+                        <b>{regiment.warDrumEffect.accuracyDamage}</b>
+                      </span>
+                      <span>
+                        这些命中实际造成击杀{" "}
+                        <b>{regiment.warDrumEffect.accuracyKills}</b>
+                      </span>
+                      <span>
+                        兵员覆盖秒 <b>{regiment.warDrumEffect.coveredSoldierSeconds}</b>
+                      </span>
+                      <span>
+                        受益军团 <b>{regiment.warDrumEffect.supportedRegiments}</b>
+                      </span>
+                      <span>
+                        额外恢复体力 <b>{regiment.warDrumEffect.staminaRestored}</b>
+                      </span>
+                      <span>
+                        减免受击士气损失 <b>{regiment.warDrumEffect.moralePreserved}</b>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span>冲锋命中 <b>{regiment.chargeImpacts}</b></span>
+                      <span>完整冲锋 <b>{regiment.chargeCycles}</b></span>
+                      <span>攻击尝试 <b>{regiment.attackAttempts}</b></span>
+                      <span>发射投射物 <b>{regiment.shotsFired}</b></span>
+                    </>
+                  )}
+                </div>
+                <div className="regiment-report__columns">
+                  <section>
+                    <h4>伤害与击杀去向</h4>
+                    {regiment.damageTargets.length ? (
+                      regiment.damageTargets.map((target) => (
+                        <p key={target.regimentId}>
+                          <b>{UNITS[target.type].name}</b>
+                          <span>
+                            {target.damage.toLocaleString("zh-CN")} 伤害 ·
+                            击杀 {target.kills}
+                          </span>
+                        </p>
+                      ))
+                    ) : (
+                      <p className="is-empty">没有形成有效伤害。</p>
+                    )}
+                  </section>
+                  <section>
+                    <h4>本队阵亡来源</h4>
+                    {regiment.lossSources.length ? (
+                      regiment.lossSources.map((source) => (
+                        <p key={source.regimentId}>
+                          <b>{UNITS[source.type].name}</b>
+                          <span>造成 {source.kills} 人阵亡</span>
+                        </p>
+                      ))
+                    ) : (
+                      <p className="is-empty">没有已记录的敌方击杀来源。</p>
+                    )}
+                  </section>
+                </div>
+                <section className="regiment-report__timeline">
+                  <h4>关键行动时间线</h4>
+                  {events.length ? (
+                    events.map((event) => (
+                      <p key={event.id}>
+                        <time>
+                          {Math.floor(event.time / 60)}:
+                          {Math.floor(event.time % 60)
+                            .toString()
+                            .padStart(2, "0")}
+                        </time>
+                        <span>
+                          <b>{event.headline}</b>
+                          <small>{event.detail}</small>
+                        </span>
+                      </p>
+                    ))
+                  ) : (
+                    <p className="is-empty">
+                      本队没有触发冲锋、枪阵反击、背后射击、侧后突袭或溃逃等关键事件。
+                    </p>
+                  )}
+                </section>
+              </div>
+            </details>
+          );
+        })}
       </div>
     </section>
   );
@@ -1023,6 +1413,12 @@ export default function PaperWarGame() {
   const [campaignSeed, setCampaignSeed] = useState(73421);
   const [selectedArmyId, setSelectedArmyId] = useState<string>();
   const [sandboxMap, setSandboxMap] = useState<MapKey>("river");
+  const [hoveredUnitDetails, setHoveredUnitDetails] = useState<string>();
+  const [detailsUnit, setDetailsUnit] = useState<UnitKey>();
+  const [unitGroup, setUnitGroup] = useState("all");
+  const [builderTab, setBuilderTab] = useState("recruit");
+  const [sandboxTeam, setSandboxTeam] = useState("player");
+  const [assetsReady, setAssetsReady] = useState(false);
   const [playerCounts, setPlayerCounts] = useState<ArmyCounts>(() =>
     cloneCounts(INITIAL_PLAYER_COUNTS),
   );
@@ -1033,6 +1429,7 @@ export default function PaperWarGame() {
   const [battleStarted, setBattleStarted] = useState(false);
   const [selection, setSelection] = useState<SelectionView>();
   const [battleOverview, setBattleOverview] = useState<BattleOverview>();
+  const [battleEvents, setBattleEvents] = useState<BattleEvent[]>([]);
   const [result, setResult] = useState<BattleResult>();
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -1054,6 +1451,13 @@ export default function PaperWarGame() {
   }, [screen]);
 
   useEffect(() => {
+    if (screen !== "battlefield") return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = overflow; };
+  }, [screen]);
+
+  useEffect(() => {
     if (mode !== "campaign" || screen === "menu" || !campaignArmy.length) return;
     const save: SavedCampaign = {
       stage,
@@ -1067,6 +1471,10 @@ export default function PaperWarGame() {
 
   const selectedArmy = campaignArmy.find((item) => item.id === selectedArmyId);
   const campaignValue = useMemo(() => totalArmyValue(campaignArmy), [campaignArmy]);
+  const tacticalDiagnostics = useMemo(
+    () => (result ? buildTacticalDiagnostics(result) : []),
+    [result],
+  );
   const playerPower = useMemo(
     () => armyValueFromCounts(playerCounts),
     [playerCounts],
@@ -1075,8 +1483,14 @@ export default function PaperWarGame() {
     () => armyValueFromCounts(enemyCounts),
     [enemyCounts],
   );
+  const activeUnitDetails = hoveredUnitDetails;
+  const visibleUnitTypes = UNIT_ORDER.filter((type) =>
+    UNIT_GROUPS.find((group) => group.key === unitGroup)!.units.includes(type),
+  );
 
   const startNewCampaign = () => {
+    setBuilderTab("recruit");
+    setUnitGroup("all");
     const seed = Math.floor(Date.now() % 1_000_000);
     setMode("campaign");
     setStage(0);
@@ -1140,6 +1554,7 @@ export default function PaperWarGame() {
 
   const prepareCampaignBattle = () => {
     if (!campaignArmy.length) return;
+    setAssetsReady(false);
     const mapKey = CAMPAIGN_MAPS[stage];
     const levelSeed = campaignSeed + stage * 9173;
     setMode("campaign");
@@ -1157,6 +1572,7 @@ export default function PaperWarGame() {
     setInspect(false);
     setSelection(undefined);
     setBattleOverview(undefined);
+    setBattleEvents([]);
     setScreen("battlefield");
   };
 
@@ -1172,6 +1588,13 @@ export default function PaperWarGame() {
     setter((current) => {
       const next = cloneCounts(current);
       if (delta > 0 && totalCount(current) >= 16) return current;
+      if (
+        delta > 0 &&
+        type === "strategist" &&
+        current.strategist >= 1
+      ) {
+        return current;
+      }
       next[type] = Math.max(0, Math.min(16, next[type] + delta));
       return next;
     });
@@ -1183,6 +1606,7 @@ export default function PaperWarGame() {
   };
 
   const prepareSandboxBattle = () => {
+    setAssetsReady(false);
     if (!totalCount(playerCounts) || !totalCount(enemyCounts)) return;
     const seed = Math.floor(Date.now() % 1_000_000);
     setMode("sandbox");
@@ -1200,6 +1624,7 @@ export default function PaperWarGame() {
     setInspect(false);
     setSelection(undefined);
     setBattleOverview(undefined);
+    setBattleEvents([]);
     setScreen("battlefield");
   };
 
@@ -1214,6 +1639,10 @@ export default function PaperWarGame() {
 
   const handleOverview = useCallback((next: BattleOverview) => {
     setBattleOverview(next);
+  }, []);
+
+  const handleEvents = useCallback((events: BattleEvent[]) => {
+    setBattleEvents(events);
   }, []);
 
   const beginBattle = () => {
@@ -1251,7 +1680,26 @@ export default function PaperWarGame() {
     setPaused(false);
     setSelection(undefined);
     setBattleOverview(undefined);
+    setBattleEvents([]);
     setScreen("menu");
+  };
+
+  const retryCurrentBattle = () => {
+    if (!scenario) return;
+    setAssetsReady(false);
+    setScenario({
+      ...scenario,
+      key: `${scenario.key}-retry-${Date.now()}`,
+    });
+    setBattleStarted(false);
+    setPaused(false);
+    setSpeed(1);
+    setInspect(false);
+    setSelection(undefined);
+    setBattleOverview(undefined);
+    setBattleEvents([]);
+    setResult(undefined);
+    setScreen("battlefield");
   };
 
   const resolveCampaignResult = () => {
@@ -1309,7 +1757,7 @@ export default function PaperWarGame() {
               </button>
             </div>
             <div className="menu-features">
-              <span>九类基础兵种</span>
+              <span>十一类基础兵种</span>
               <span>八张地形图</span>
               <span>纯自动战斗</span>
               <span>实时弹道检视</span>
@@ -1319,7 +1767,7 @@ export default function PaperWarGame() {
       ) : null}
 
       {screen === "builder" ? (
-        <section className="paper-page builder-screen">
+        <section className={`paper-page builder-screen builder-screen--${builderTab}`}>
           <header className="page-header">
             <div>
               <button className="text-button" onClick={() => setScreen("menu")}>← 返回封面</button>
@@ -1344,8 +1792,13 @@ export default function PaperWarGame() {
             ))}
           </div>
 
+          <nav className="mobile-setup-tabs" aria-label="军队管理">
+            <button aria-pressed={builderTab === "recruit"} onClick={() => setBuilderTab("recruit")}>招募兵种</button>
+            <button aria-pressed={builderTab === "roster"} onClick={() => setBuilderTab("roster")}>我的军队 · {campaignArmy.length}/16</button>
+          </nav>
+          <div className="recruit-filters"><UnitGroupPicker value={unitGroup} onChange={setUnitGroup} /></div>
           <div className="unit-catalogue">
-            {UNIT_ORDER.map((type) => (
+            {visibleUnitTypes.filter((type) => type !== "strategist").map((type) => (
               <UnitCard
                 key={type}
                 type={type}
@@ -1397,6 +1850,7 @@ export default function PaperWarGame() {
           <footer className="sticky-action">
             <div>
               <b>下一战：{MAPS[CAMPAIGN_MAPS[stage]].name}</b>
+              <span className="mobile-budget">经费 {coins} · 已编入 {campaignArmy.length}/16 队</span>
               <span>
                 敌军预算 {CAMPAIGN_ENEMY_BUDGETS[stage]}
                 {stage === 7 ? " · 首领属性 +15%" : ""}
@@ -1414,7 +1868,7 @@ export default function PaperWarGame() {
       ) : null}
 
       {screen === "sandbox" ? (
-        <section className="paper-page sandbox-screen">
+        <section className={`paper-page sandbox-screen sandbox-screen--${sandboxTeam}`}>
           <header className="page-header">
             <div>
               <button className="text-button" onClick={() => setScreen("menu")}>← 返回封面</button>
@@ -1428,6 +1882,13 @@ export default function PaperWarGame() {
             </div>
           </header>
 
+          <label className="mobile-map-select">
+            战场
+            <select value={sandboxMap} onChange={(event) => setSandboxMap(event.target.value as MapKey)}>
+              {(Object.keys(MAPS) as MapKey[]).map((key) => <option key={key} value={key}>{MAPS[key].name}</option>)}
+            </select>
+            <small>{MAPS[sandboxMap].subtitle}</small>
+          </label>
           <div className="map-picker">
             {(Object.keys(MAPS) as MapKey[]).map((key) => (
               <button
@@ -1444,6 +1905,11 @@ export default function PaperWarGame() {
             ))}
           </div>
 
+          <nav className="mobile-setup-tabs" aria-label="选择配置阵营">
+            <button aria-pressed={sandboxTeam === "player"} onClick={() => setSandboxTeam("player")}>蓝方 · {totalCount(playerCounts)}/16</button>
+            <button aria-pressed={sandboxTeam === "enemy"} onClick={() => setSandboxTeam("enemy")}>红方 · {totalCount(enemyCounts)}/16</button>
+          </nav>
+          <UnitGroupPicker value={unitGroup} onChange={setUnitGroup} />
           <div className="sandbox-columns">
             {(["player", "enemy"] as const).map((team) => {
               const counts = team === "player" ? playerCounts : enemyCounts;
@@ -1465,20 +1931,34 @@ export default function PaperWarGame() {
                       </button>
                     </div>
                   </div>
-                  {UNIT_ORDER.map((type) => (
+                  {visibleUnitTypes.map((type) => (
                     <div
-                      className="count-row"
+                      className={`count-row ${
+                        activeUnitDetails === `${team}-${type}`
+                          ? "is-details-open"
+                          : ""
+                      }`}
                       key={type}
-                      tabIndex={0}
-                      aria-describedby={`unit-config-${team}-${type}`}
+                      onPointerEnter={(event) => {
+                        if (event.pointerType === "mouse") {
+                          setHoveredUnitDetails(`${team}-${type}`);
+                        }
+                      }}
+                      onPointerLeave={(event) => {
+                        if (event.pointerType === "mouse") {
+                          setHoveredUnitDetails((current) =>
+                            current === `${team}-${type}` ? undefined : current,
+                          );
+                        }
+                      }}
                     >
                       <img src={UNITS[type].image} alt="" />
-                      <span>
+                      <button className="unit-info-button" onClick={() => setDetailsUnit(type)} aria-label={`查看${UNITS[type].name}详情`} aria-haspopup="dialog">
                         <b>{UNITS[type].name}</b>
                         <small>
                           {UNITS[type].soldiers} 人/队 · {UNITS[type].cost} 军力
                         </small>
-                      </span>
+                      </button>
                       <button
                         aria-label={`减少一队${UNITS[type].name}`}
                         disabled={counts[type] === 0}
@@ -1489,7 +1969,10 @@ export default function PaperWarGame() {
                       <strong>{counts[type]}</strong>
                       <button
                         aria-label={`增加一队${UNITS[type].name}`}
-                        disabled={totalCount(counts) >= 16}
+                        disabled={
+                          totalCount(counts) >= 16 ||
+                          (type === "strategist" && counts.strategist >= 1)
+                        }
                         onClick={() => updateCount(team, type, 1)}
                       >
                         +
@@ -1510,6 +1993,7 @@ export default function PaperWarGame() {
           <footer className="sticky-action">
             <div>
               <b>{MAPS[sandboxMap].name}</b>
+              <span className="mobile-budget">蓝方 {playerPower} · 红方 {enemyPower} 军力</span>
               <span>{MAPS[sandboxMap].notes.join(" · ")}</span>
             </div>
             <button
@@ -1549,7 +2033,7 @@ export default function PaperWarGame() {
                 onClick={toggleInspect}
                 title="显示地形区域、纸片障碍边界、选中军团包围盒、冲击力和弓箭弹道"
               >
-                {inspect ? "关闭检视" : "战术检视 I"}
+                {inspect ? "关闭检视" : "检视"}<span className="desktop-only"> I</span>
               </button>
               <button
                 className="touch-only"
@@ -1565,15 +2049,17 @@ export default function PaperWarGame() {
               >
                 +
               </button>
+              <button className="touch-only" onClick={() => battleRef.current?.resetCamera()} aria-label="全图视野">全图</button>
               {battleStarted ? (
                 <>
                   <button className={paused ? "is-active" : ""} onClick={togglePause}>
-                    {paused ? "继续" : "暂停 Space"}
+                    {paused ? "继续" : "暂停"}<span className="desktop-only"> Space</span>
                   </button>
+                  <button className="touch-only speed-cycle" onClick={() => changeSpeed(speed === 3 ? 1 : speed + 1)} aria-label={`当前${speed}倍速，点击切换`}>{speed}×</button>
                   {[1, 2, 3].map((value) => (
                     <button
                       key={value}
-                      className={speed === value ? "is-active" : ""}
+                      className={`desktop-only ${speed === value ? "is-active" : ""}`}
                       onClick={() => changeSpeed(value)}
                     >
                       {value}×
@@ -1581,8 +2067,8 @@ export default function PaperWarGame() {
                   ))}
                 </>
               ) : (
-                <button className="start-battle-button" onClick={beginBattle}>
-                  开战
+                <button className="start-battle-button" onClick={beginBattle} disabled={!assetsReady}>
+                  {assetsReady ? "开战" : "载入中"}
                 </button>
               )}
             </div>
@@ -1591,6 +2077,7 @@ export default function PaperWarGame() {
           <div className="battle-layout">
             <div className="canvas-wrap">
               <PaperBattleCanvas
+                key={scenario.key}
                 ref={battleRef}
                 scenarioKey={scenario.key}
                 mapKey={scenario.mapKey}
@@ -1601,9 +2088,13 @@ export default function PaperWarGame() {
                 enemyStatMultiplier={scenario.enemyStatMultiplier}
                 onSelection={handleSelection}
                 onOverview={handleOverview}
+                onEvents={handleEvents}
                 onEnd={handleBattleEnd}
+                onAssetsReady={setAssetsReady}
               />
-              <div className="camera-hint">
+              <details className="camera-hint">
+                <summary>操作说明</summary>
+                <div>
                 {battleStarted ? (
                   <>
                     <span className="desktop-only">
@@ -1615,6 +2106,7 @@ export default function PaperWarGame() {
                     <span className="touch-only">
                       再点已选军团或点“取消选择”即可取消
                     </span>
+                    <span className="touch-only">拖空白处平移 · 双指缩放 · 点“全图”复位</span>
                   </>
                 ) : (
                   <>
@@ -1622,17 +2114,20 @@ export default function PaperWarGame() {
                     {mode === "sandbox" ? <span>拖动纸片障碍调整地图</span> : null}
                     <span>拖黄色圆点调朝向</span>
                     <span className="touch-only">
-                      拖空白处平移 · 用上方 − / + 缩放
+                      拖空白处平移 · 双指缩放 · 点“全图”复位
                     </span>
                   </>
                 )}
                 <span className="desktop-only">WASD / 中键移动镜头</span>
                 <span className="desktop-only">滚轮缩放</span>
-              </div>
+                <span className="touch-only">横屏可获得更宽的战场视野</span>
+                </div>
+              </details>
             </div>
             <SelectionPanel
               key={selection?.regiment.id ?? "no-selection"}
               selection={selection}
+              events={battleEvents}
               onFormationChange={changeFormation}
               onDeselect={clearBattleSelection}
             />
@@ -1685,15 +2180,34 @@ export default function PaperWarGame() {
               <StatPill label="我方击杀" value={result.playerKills} tone="blue" />
               <StatPill label="敌方击杀" value={result.enemyKills} tone="red" />
             </div>
+            <section className="tactical-diagnostics">
+              <header>
+                <p className="eyebrow">自动战术复盘</p>
+                <h2>这场战斗最值得记住的三件事</h2>
+              </header>
+              <div>
+                {tacticalDiagnostics.map((diagnostic) => (
+                  <article
+                    key={diagnostic.title}
+                    className={`tactical-diagnostic tactical-diagnostic--${diagnostic.tone}`}
+                  >
+                    <b>{diagnostic.title}</b>
+                    <p>{diagnostic.detail}</p>
+                  </article>
+                ))}
+              </div>
+            </section>
             <div className="battle-ledgers">
               <RegimentLedger
                 team="player"
+                result={result}
                 regiments={result.regiments.filter(
                   (regiment) => regiment.team === "player",
                 )}
               />
               <RegimentLedger
                 team="enemy"
+                result={result}
                 regiments={result.regiments.filter(
                   (regiment) => regiment.team === "enemy",
                 )}
@@ -1705,18 +2219,28 @@ export default function PaperWarGame() {
                 <span>全部军团自动补满，并获得 400 经费。</span>
               </div>
             ) : null}
-            <div className="menu-actions">
+            <div className="menu-actions result-actions">
               {mode === "campaign" ? (
-                <button
-                  className="paper-button paper-button--primary"
-                  onClick={resolveCampaignResult}
-                >
-                  {result.winner !== "player"
-                    ? "重新开局"
-                    : stage >= 7
-                      ? "完成这一局"
-                      : "领取奖励并继续"}
-                </button>
+                result.winner === "player" ? (
+                  <button
+                    className="paper-button paper-button--primary"
+                    onClick={resolveCampaignResult}
+                  >
+                    {stage >= 7 ? "完成这一局" : "领取奖励并继续"}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      className="paper-button paper-button--primary"
+                      onClick={retryCurrentBattle}
+                    >
+                      调整布阵重试本关
+                    </button>
+                    <button className="paper-button" onClick={startNewCampaign}>
+                      放弃进度并重新开局
+                    </button>
+                  </>
+                )
               ) : (
                 <>
                   <button
@@ -1737,6 +2261,7 @@ export default function PaperWarGame() {
           </div>
         </section>
       ) : null}
+      {detailsUnit && <UnitDetailsDialog type={detailsUnit} onClose={() => setDetailsUnit(undefined)} />}
     </main>
   );
 }

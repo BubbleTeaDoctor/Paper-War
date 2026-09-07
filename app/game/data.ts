@@ -5,7 +5,10 @@ export type CoreUnitKey =
   | "greatsword"
   | "archer"
   | "skirmisher"
+  | "strategist"
   | "warDrum"
+  | "ballista"
+  | "lassoCavalry"
   | "horseArcher"
   | "cavalry"
   | "warElephant";
@@ -34,7 +37,7 @@ export interface HeroSkillDefinition {
 }
 
 export interface PassiveSkillDefinition {
-  key: "spearWall" | "lastStandFrenzy" | "warDrumAura";
+  key: "spearWall" | "lastStandFrenzy" | "warDrumAura" | "grandStrategy";
   name: string;
   effect: string;
   trigger: string;
@@ -52,6 +55,7 @@ export interface UnitDefinition {
   name: string;
   subtitle: string;
   image: string;
+  guardImage?: string;
   cost: number;
   soldiers: number;
   health: number;
@@ -160,7 +164,10 @@ export interface ArmyCounts {
   greatsword: number;
   archer: number;
   skirmisher: number;
+  strategist: number;
   warDrum: number;
+  ballista: number;
+  lassoCavalry: number;
   horseArcher: number;
   cavalry: number;
   warElephant: number;
@@ -175,6 +182,9 @@ export const WORLD_HEIGHT = 900 * MAP_SCALE;
 export const HORSE_ARCHER_MOVING_ACCURACY_PENALTY = 6;
 export const SKIRMISHER_LARGE_DAMAGE_MULTIPLIER = 1.35;
 export const SKIRMISHER_JAVELIN_IMPACT_FORCE = 110;
+export const BALLISTA_RELOAD_DURATION = 16;
+export const BALLISTA_BOLT_IMPACT_FORCE = 230;
+export const WAR_ELEPHANT_TRAMPLE_DAMAGE = 48;
 export const WAR_DRUM_AURA_RADIUS = 420;
 export const WAR_DRUM_ACCURACY_BONUS = 6;
 export const WAR_DRUM_DAMAGE_BONUS = 2;
@@ -189,7 +199,10 @@ export const UNIT_ORDER: UnitKey[] = [
   "greatsword",
   "archer",
   "skirmisher",
+  "strategist",
   "warDrum",
+  "ballista",
+  "lassoCavalry",
   "horseArcher",
   "cavalry",
   "warElephant",
@@ -306,12 +319,19 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     armorPierce: 22,
     attackInterval: 1.42,
     reach: 34,
-    speed: 41,
+    speed: 46,
     morale: 72,
     mass: 1.3,
     stability: 85,
     collisionRadius: 10,
     chargeDamage: 19,
+    heroSkill: {
+      name: "突击冲锋",
+      cooldown: 40,
+      duration: 4,
+      effect: "全军团移动速度提高 50%；首次接触仍结算 19 点基础冲锋伤害，并按质量与相对速度追加冲击伤害",
+      trigger: "目标进入约 4 秒路程时自动使用",
+    },
     passiveSkill: {
       key: "lastStandFrenzy",
       name: "背水狂暴",
@@ -331,8 +351,8 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
       },
       {
         name: "突击冲锋",
-        effect: "首次接触时获得 19 点基础冲锋伤害，并按质量与相对速度追加冲击伤害",
-        trigger: "连续移动 3 秒且体力不低于 55% 后首次接敌",
+        effect: "发动后 4 秒内移动速度提高 50%；首次接触时获得 19 点基础冲锋伤害，并按质量与相对速度追加冲击伤害；冷却 40 秒",
+        trigger: "目标进入约 4 秒路程时自动发动；连续移动 3 秒且体力不低于 55% 后首次接敌可造成冲击",
       },
       {
         name: "无遮防护",
@@ -442,6 +462,65 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
       },
     ],
   },
+  strategist: {
+    key: "strategist",
+    baseType: "strategist",
+    name: "军师",
+    subtitle: "军师与二十名精锐亲卫统筹全军",
+    image: "/assets/tokens/strategist.png",
+    guardImage: "/assets/tokens/sword-shield.png",
+    cost: 250,
+    soldiers: 21,
+    health: 158,
+    armor: 66,
+    shield: 62,
+    accuracy: 55,
+    evasion: 14,
+    meleeDamage: 10,
+    armorPierce: 2,
+    attackInterval: 1.6,
+    reach: 27,
+    speed: 30,
+    morale: 100,
+    mass: 1.55,
+    stability: 175,
+    collisionRadius: 11,
+    chargeDamage: 0,
+    heroRetinue: 20,
+    commanderHealthMultiplier: 0.38,
+    commanderDamageMultiplier: 0,
+    passiveSkill: {
+      key: "grandStrategy",
+      name: "全军统筹",
+      effect:
+        "军师存活时先把盾枪、突击兵与远程分层部署，再识别安全集火、局部合击、短距离绕后与溃军追歼窗口；两支远程同时命中或两支近战共同压住目标时，军令可瓦解其士气并迫使受创军团彻底溃败。玩家指令始终优先，完成 5 秒后军师重新接管。不会提高伤害、命中或防御。",
+      trigger: "军师存活且战斗已经开始时持续生效",
+    },
+    ai: "默认部署在全军最后方，由二十名亲卫在前方护卫；主动跟随主阵线并与敌军保持安全距离。军师阵亡后所有军团立即恢复各自默认 AI。",
+    traits: [
+      {
+        name: "最高军令",
+        effect:
+          "除玩家外拥有最高指挥权；自动部署时让盾枪在前、突击兵居中、远程与军师在后，并按沿途火力、截击风险、机动时间和放弃当前任务的代价决定集火、合击、短途绕后或追歼。",
+      },
+      {
+        name: "玩家优先",
+        effect:
+          "玩家发布的移动或攻击指令不会被覆盖；指令完成后等待 5 秒，军师才重新接管该军团。",
+      },
+      {
+        name: "亲卫盾牌",
+        effect:
+          "亲卫正面 120° 内受到远程伤害降低 62%，受到近战伤害降低 22%",
+        trigger: "攻击从亲卫正面命中时自动生效",
+      },
+      {
+        name: "亲卫护主",
+        effect:
+          "军师本人仅有约 60 生命且攻击力为 0，受到伤害时由最近亲卫承担 70%；二十名亲卫保留步兵主帅亲卫的生命、护甲、盾牌与稳定，但近战伤害、命中、穿甲和攻击速度大幅降低，也没有“剑术”和“背水狂暴”。",
+      },
+    ],
+  },
   warDrum: {
     key: "warDrum",
     baseType: "warDrum",
@@ -485,6 +564,107 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
       {
         name: "鼓点不可叠加",
         effect: "同一军团无论同时处于多少支战鼓队范围内，都只获得一层增益",
+      },
+    ],
+  },
+  ballista: {
+    key: "ballista",
+    baseType: "ballista",
+    name: "弩炮",
+    subtitle: "部署后钉死阵地的超远程穿甲火力",
+    image: "/assets/tokens/ballista.png",
+    cost: 760,
+    soldiers: 3,
+    health: 52,
+    armor: 8,
+    shield: 0,
+    accuracy: 68,
+    evasion: 2,
+    meleeDamage: 0,
+    armorPierce: 42,
+    attackInterval: 4.6,
+    reach: 0,
+    speed: 0,
+    morale: 46,
+    mass: 2.8,
+    stability: 24,
+    collisionRadius: 18,
+    chargeDamage: 0,
+    rangedDamage: 168,
+    range: 680,
+    reload: 4.6,
+    projectileSpeed: 520,
+    ammo: 12,
+    ai: "部署阶段可选择位置与朝向；战斗开始后炮架固定，优先射击可见的骑兵、战象和密集高价值目标。36 枚重弩耗尽后原地装填 16 秒恢复全组弹药；近战敌人贴身或射线被地物遮挡时都不会移动或改用近战武器。",
+    traits: [
+      {
+        name: "固定炮架",
+        effect: "仅部署阶段可移动和转向；开战后不能接受移动、阵型或军师机动指令。",
+      },
+      {
+        name: "超远重弩",
+        effect: "有效射程 680，每名炮组携带 12 枚重弩；齐射伤害和破甲极高，重弩命中后还能贯穿身后一名敌兵。",
+      },
+      {
+        name: "整备补矢",
+        effect: `全组 36 枚重弩耗尽后仍固定在原地，花费 ${BALLISTA_RELOAD_DURATION} 秒重新填装 12 枚/人；整备期间不能射击。`,
+      },
+      {
+        name: "零近战能力",
+        effect: "近战伤害、冲锋伤害与攻击距离均为 0；敌军接触后仍留在原地，只能等待友军掩护。",
+      },
+      {
+        name: "脆弱炮组",
+        effect: "仅 3 人、低生命、低护甲、低士气与极低稳定；骑兵突击或远程反制都十分致命。",
+      },
+    ],
+  },
+  lassoCavalry: {
+    key: "lassoCavalry",
+    baseType: "lassoCavalry",
+    name: "套索骑兵",
+    subtitle: "掳走孤兵、送入友军刀下",
+    image: "/assets/tokens/lasso-cavalry.png",
+    cost: 680,
+    soldiers: 8,
+    health: 142,
+    armor: 30,
+    shield: 0,
+    accuracy: 74,
+    evasion: 23,
+    meleeDamage: 28,
+    armorPierce: 8,
+    attackInterval: 1.18,
+    reach: 28,
+    speed: 86,
+    morale: 78,
+    mass: 1.8,
+    stability: 112,
+    collisionRadius: 15,
+    chargeDamage: 10,
+    ammo: 6,
+    ai: "每名骑兵携带 6 根套索，并预留距离自己最近的不同敌兵。进入射程后各自套取、各自反向拖离，不带动整团撤退；附近有友方近战兵团时把目标押送过去，没有接应时只攻击自己已经拖离阵型的目标。一次流程结束后整备 5 秒再使用下一根；拖拽骑兵时双方都会因重量而减速。套索耗尽前不会冲入敌阵近战。",
+    traits: [
+      {
+        name: "掠阵套索",
+        effect: "在 230 距离内各自套住最近的普通敌兵，使其无法正常移动与攻击；每个目标只允许一根有效套索，不能套取战象或弩炮",
+        trigger: "最近的未受控目标进入有效距离时自动生效",
+      },
+      {
+        name: "反向掠阵",
+        effect: "命中后仅持绳骑兵朝敌方阵型的反方向加速脱离，其他骑兵继续各自追猎；每人只拖拽自己的目标",
+      },
+      {
+        name: "连续押送",
+        effect: "附近有友方近战兵团时把各自目标拖向其阵线；每次命中消耗一根套索，完整流程结束后整备 5 秒再寻找下一批目标",
+      },
+      {
+        name: "拒绝接战",
+        effect: "有友军时把目标送去补刀；没有友军时只攻击已经被自己拖离阵型的目标。全团 48 根套索耗尽前不会冲入敌阵普通近战",
+      },
+      {
+        name: "轻装捕手",
+        effect: "拥有 86 移速和较高闪避，但只有 8 人、无盾且不享受冲击骑兵的重骑冲锋加成；套中骑兵时持绳者与目标都会因重量降速，被反骑兵或持续远程集火仍会迅速减员",
       },
     ],
   },
@@ -599,12 +779,12 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     image: "/assets/tokens/war-elephant.png",
     cost: 1150,
     soldiers: 4,
-    health: 580,
+    health: 1050,
     armor: 58,
     shield: 0,
     accuracy: 72,
     evasion: 2,
-    meleeDamage: 96,
+    meleeDamage: 220,
     armorPierce: 42,
     attackInterval: 1.85,
     reach: 50,
@@ -613,7 +793,7 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
     mass: 9.5,
     stability: 430,
     collisionRadius: 31,
-    chargeDamage: 130,
+    chargeDamage: 300,
     ai: "优先冲击密集的无枪阵步兵和弓兵；凭高质量连续碾过多人并扰乱士气，但会主动降低对已架枪盾枪兵的目标优先级。",
     traits: [
       {
@@ -626,12 +806,17 @@ export const UNITS: Record<UnitKey, UnitDefinition> = {
         effect: "近战命中后，对主目标 64 距离内最多 2 名敌人各造成本次基础伤害的 30%",
       },
       {
+        name: "巨兽践踏",
+        effect: `移动碾过敌兵时额外造成 ${WAR_ELEPHANT_TRAMPLE_DAMAGE} 点基础伤害；同一次接触不会逐帧重复触发，脱离后再次碾过可重新触发`,
+        trigger: "战象实际移动并与敌兵发生穿越接触时自动生效，无需冲锋蓄势",
+      },
+      {
         name: "恐惧巨兽",
         effect: "成功冲撞造成的士气打击额外增加 8 点；自身高士气但仍会因严重伤亡溃逃",
       },
       {
         name: "庞大目标",
-        effect: "4 头/队，生命与稳定极高，但碰撞体积大、闪避低；盾枪对其伤害与正面枪阵效果完整生效",
+        effect: "4 头/队，每头 1050 生命且稳定极高，但碰撞体积大、闪避低；盾枪对其伤害与正面枪阵效果完整生效",
       },
     ],
   },
@@ -1442,7 +1627,10 @@ export const EMPTY_COUNTS: ArmyCounts = {
   greatsword: 0,
   archer: 0,
   skirmisher: 0,
+  strategist: 0,
   warDrum: 0,
+  ballista: 0,
+  lassoCavalry: 0,
   horseArcher: 0,
   cavalry: 0,
   warElephant: 0,
@@ -1499,10 +1687,10 @@ export function makeEnemyArmy(
       : [];
   const weighted: UnitKey[] =
     map === "river"
-      ? ["spearShield", "swordShield", "archer", "skirmisher", "greatsword", "cavalry", "horseArcher", "warDrum", ...heroWeights]
+        ? ["spearShield", "swordShield", "archer", "skirmisher", "greatsword", "cavalry", "lassoCavalry", "horseArcher", "warDrum", "ballista", ...heroWeights]
       : map === "hill"
-        ? ["archer", "horseArcher", "skirmisher", "swordShield", "spearShield", "greatsword", "cavalry", "warDrum", ...heroWeights]
-        : ["swordShield", "greatsword", "spearShield", "archer", "skirmisher", "cavalry", "horseArcher", "warDrum", ...heroWeights];
+        ? ["archer", "ballista", "horseArcher", "skirmisher", "swordShield", "spearShield", "greatsword", "cavalry", "lassoCavalry", "warDrum", ...heroWeights]
+        : ["swordShield", "greatsword", "spearShield", "archer", "ballista", "skirmisher", "cavalry", "lassoCavalry", "horseArcher", "warDrum", ...heroWeights];
   if (budget >= 2600 && map !== "river") weighted.push("warElephant");
 
   while (remaining >= 300 && result.length < 14) {

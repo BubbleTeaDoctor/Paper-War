@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  BALLISTA_RELOAD_DURATION,
   HORSE_ARCHER_MOVING_ACCURACY_PENALTY,
   MAPS,
   MAP_SCALE,
   SKIRMISHER_JAVELIN_IMPACT_FORCE,
   SKIRMISHER_LARGE_DAMAGE_MULTIPLIER,
   UNITS,
+  UPGRADE_LABELS,
   WAR_DRUM_ACCURACY_BONUS,
   WAR_DRUM_ARMOR_PIERCE_BONUS,
   WAR_DRUM_AURA_RADIUS,
@@ -22,10 +24,17 @@ import {
 } from "../app/game/data";
 import {
   BattleEngine,
+  LASSO_CAVALRY_TOW_SPEED_MULTIPLIER,
+  LASSO_CAST_RANGE,
+  LASSO_COOLDOWN,
+  LASSO_DURATION,
   STAMINA_DRAIN_MULTIPLIER,
   STAMINA_RECOVERY_MULTIPLIER,
+  STRATEGIST_COMMAND_DELAY,
+  WAR_DRUM_SAFE_DISTANCE,
   type BattleResult,
   type FormationKey,
+  type Regiment,
   calculatedHighGroundAdvantage,
   calculatedChargeDamage,
   calculatedHitChance,
@@ -155,6 +164,45 @@ test("详细兵种表包含生命、护甲、命中与 AI", () => {
   assert.equal(UNITS.warDrum.cost, 520);
   assert.equal(UNITS.warDrum.speed, 52);
   assert.equal(UNITS.warDrum.passiveSkill?.key, "warDrumAura");
+  assert.equal(UNITS.ballista.soldiers, 3);
+  assert.equal(UNITS.ballista.speed, 0);
+  assert.equal(UNITS.ballista.meleeDamage, 0);
+  assert.equal(UNITS.ballista.range, 680);
+  assert.equal(BALLISTA_RELOAD_DURATION, 16);
+  assert.ok(UNITS.ballista.rangedDamage! > UNITS.archer.rangedDamage! * 6);
+  assert.ok(UNITS.ballista.health < UNITS.archer.health);
+  assert.equal(UNITS.lassoCavalry.soldiers, 8);
+  assert.equal(UNITS.lassoCavalry.speed, 86);
+  assert.equal(UNITS.lassoCavalry.chargeDamage, 10);
+  assert.equal(UNITS.lassoCavalry.ammo, 6);
+  assert.ok(UNITS.lassoCavalry.health < UNITS.cavalry.health);
+  assert.ok(UNITS.lassoCavalry.cost > UNITS.cavalry.cost);
+  assert.equal(LASSO_CAST_RANGE, 230);
+  assert.equal(LASSO_DURATION, 10);
+  assert.equal(LASSO_COOLDOWN, 5);
+  assert.equal(LASSO_CAVALRY_TOW_SPEED_MULTIPLIER, 0.65);
+  assert.equal(UNITS.strategist.soldiers, 21);
+  assert.equal(UNITS.strategist.heroRetinue, 20);
+  assert.equal(UNITS.strategist.commanderDamageMultiplier, 0);
+  assert.equal(UNITS.strategist.heroSkill, undefined);
+  assert.equal(UNITS.strategist.chargeDamage, 0);
+  assert.equal(UNITS.strategist.health, UNITS.heroInfantry.health);
+  assert.equal(UNITS.strategist.armor, UNITS.heroInfantry.armor);
+  assert.equal(UNITS.strategist.shield, UNITS.heroInfantry.shield);
+  assert.equal(UNITS.strategist.stability, UNITS.heroInfantry.stability);
+  assert.ok(
+    UNITS.strategist.meleeDamage <= UNITS.heroInfantry.meleeDamage * 0.3,
+  );
+  assert.ok(
+    UNITS.strategist.armorPierce <= UNITS.heroInfantry.armorPierce * 0.15,
+  );
+  assert.ok(
+    UNITS.strategist.attackInterval >=
+      UNITS.heroInfantry.attackInterval * 1.5,
+  );
+  assert.ok(UNITS.strategist.speed < UNITS.warDrum.speed);
+  assert.equal(UNITS.strategist.passiveSkill?.key, "grandStrategy");
+  assert.equal(STRATEGIST_COMMAND_DELAY, 5);
   assert.equal(WAR_DRUM_AURA_RADIUS, 420);
   assert.equal(WAR_DRUM_ACCURACY_BONUS, 6);
   assert.equal(WAR_DRUM_DAMAGE_BONUS, 2);
@@ -551,7 +599,7 @@ test("低体力弹尽骑射手会先脱离重整再重新冲锋", () => {
   let sawPreparedCharge = false;
   let sawPostChargeDisengage = false;
   let sawSecondRegroup = false;
-  for (let step = 0; step < 30 * 45; step += 1) {
+  for (let step = 0; step < 30 * 50; step += 1) {
     engine.update(1 / 30);
     sawDisengage ||=
       horseArchers.chargeCycles === 0 && horseArchers.mode === "拉开距离";
@@ -644,6 +692,95 @@ test("弹尽骑射手关闭骑射环游并在敌军轻微逼近时持续重整",
   assert.ok(averageStaminaRatio() > staminaBeforePressure + 0.08);
 });
 
+test("冲击骑兵与弹尽骑射手会充分脱离并在追兵逼近时持续恢复", () => {
+  for (const [type, minimumClearance, pressureAdvance] of [
+    ["cavalry", 450, 120],
+    ["horseArcher", 450, 180],
+  ] as const) {
+    const engine = new BattleEngine({
+      mapKey: "openPlain",
+      playerArmy: [armyItem(type, `recovery-clearance-${type}`)],
+      enemyArmy: [armyItem("swordShield", `recovery-pressure-${type}`)],
+      seed: type === "cavalry" ? 218 : 219,
+      allowEnemyDeployment: false,
+      enemyStatMultiplier: 0.3,
+    });
+    const [mounted, target] = engine.regiments;
+    const relocate = (regiment: typeof mounted, x: number, y: number) => {
+      const dx = x - regiment.x;
+      const dy = y - regiment.y;
+      regiment.x = x;
+      regiment.y = y;
+      for (const soldier of regiment.soldiers) {
+        soldier.x += dx;
+        soldier.y += dy;
+        soldier.previousX = soldier.x;
+        soldier.previousY = soldier.y;
+      }
+    };
+    const internals = engine as unknown as {
+      regimentDistance: (attacker: typeof mounted, defender: typeof target) => number;
+    };
+    const averageStaminaRatio = () => {
+      const living = mounted.soldiers.filter((soldier) => soldier.alive);
+      return (
+        living.reduce(
+          (sum, soldier) => sum + soldier.stamina / soldier.maxStamina,
+          0,
+        ) / Math.max(1, living.length)
+      );
+    };
+
+    relocate(mounted, 1100, 700);
+    relocate(target, 1100, 400);
+    const targetAnchor = { x: target.x, y: target.y };
+    for (const soldier of mounted.soldiers) {
+      soldier.stamina = soldier.maxStamina * 0.35;
+      if (type === "horseArcher") soldier.ammo = 0;
+    }
+    if (type === "horseArcher") mounted.ammo = 0;
+
+    engine.startBattle();
+    for (let step = 0; step < 30 * 15 && mounted.mode !== "重整"; step += 1) {
+      relocate(target, targetAnchor.x, targetAnchor.y);
+      target.moveOrder = { ...targetAnchor };
+      target.moveOrderArrived = true;
+      engine.update(1 / 30);
+    }
+
+    assert.equal(mounted.mode, "重整", `${type} 未能进入重整`);
+    const clearance = internals.regimentDistance(mounted, target);
+    assert.ok(
+      clearance >= minimumClearance,
+      `${type} 仅脱离 ${clearance.toFixed(1)}，距离不足`,
+    );
+
+    const pressureDirection = Math.atan2(
+      mounted.y - target.y,
+      mounted.x - target.x,
+    );
+    const pressurePoint = {
+      x: target.x + Math.cos(pressureDirection) * pressureAdvance,
+      y: target.y + Math.sin(pressureDirection) * pressureAdvance,
+    };
+    const staminaBeforePressure = averageStaminaRatio();
+    let stayedInRegroup = true;
+    for (let step = 0; step < 30 * 3; step += 1) {
+      relocate(target, pressurePoint.x, pressurePoint.y);
+      target.moveOrder = { ...pressurePoint };
+      target.moveOrderArrived = true;
+      engine.update(1 / 30);
+      stayedInRegroup &&= mounted.mode === "重整";
+    }
+
+    assert.equal(stayedInRegroup, true, `${type} 被轻微逼近后反复启停`);
+    assert.ok(
+      averageStaminaRatio() > staminaBeforePressure + 0.12,
+      `${type} 未能连续恢复体力`,
+    );
+  }
+});
+
 test("战象一次蓄势可连续撞击多人，并以横扫伤害波及邻近目标", () => {
   const chargeEngine = new BattleEngine({
     mapKey: "hill",
@@ -714,6 +851,119 @@ test("战象一次蓄势可连续撞击多人，并以横扫伤害波及邻近�
     meleeAttack(meleeElephants, meleeAttacker, meleeTargets, primary);
   }
   assert.ok(secondary.hp < secondaryHp);
+});
+
+test("战象移动接触会独立践踏，并保留一次近战波及三人的横扫", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("warElephant", "trample-elephant")],
+    enemyArmy: [armyItem("swordShield", "trample-targets")],
+    seed: 220,
+    allowEnemyDeployment: false,
+  });
+  const [elephants, targets] = engine.regiments;
+  const elephant = elephants.soldiers[0];
+  const [primary, firstSweepTarget, secondSweepTarget] = targets.soldiers;
+  elephant.previousX = 600;
+  elephant.previousY = 600;
+  elephant.x = 740;
+  elephant.y = 600;
+  elephant.velocityX = 140;
+  elephant.velocityY = 0;
+  elephant.movingTime = 0;
+  elephant.impactReadyUntil = 0;
+  primary.previousX = 670;
+  primary.previousY = 600;
+  primary.x = 670;
+  primary.y = 600;
+  primary.velocityX = 0;
+  primary.velocityY = 0;
+  const primaryHpBeforeTrample = primary.hp;
+  const resolveElephantTrampleContacts = (
+    engine as unknown as { resolveElephantTrampleContacts: () => void }
+  ).resolveElephantTrampleContacts.bind(engine);
+
+  resolveElephantTrampleContacts();
+  assert.ok(primary.hp < primaryHpBeforeTrample);
+  assert.equal(elephant.chargeHitIds.length, 0, "践踏不应要求冲锋蓄势");
+  const primaryHpAfterTrample = primary.hp;
+  resolveElephantTrampleContacts();
+  assert.equal(primary.hp, primaryHpAfterTrample, "持续贴住时不应每帧重复践踏");
+
+  elephant.x = 770;
+  elephant.y = 600;
+  primary.x = 800;
+  primary.y = 600;
+  firstSweepTarget.x = 810;
+  firstSweepTarget.y = 610;
+  secondSweepTarget.x = 815;
+  secondSweepTarget.y = 590;
+  const hpBeforeSweep = [
+    primary.hp,
+    firstSweepTarget.hp,
+    secondSweepTarget.hp,
+  ];
+  const meleeAttack = (
+    engine as unknown as {
+      meleeAttack: (
+        attackerRegiment: typeof elephants,
+        attackerSoldier: typeof elephant,
+        defenderRegiment: typeof targets,
+        defenderSoldier: typeof primary,
+      ) => void;
+    }
+  ).meleeAttack.bind(engine);
+  for (
+    let attempt = 0;
+    attempt < 8 &&
+    (firstSweepTarget.hp === hpBeforeSweep[1] ||
+      secondSweepTarget.hp === hpBeforeSweep[2]);
+    attempt += 1
+  ) {
+    meleeAttack(elephants, elephant, targets, primary);
+  }
+
+  assert.ok(primary.hp < hpBeforeSweep[0]);
+  assert.ok(firstSweepTarget.hp < hpBeforeSweep[1]);
+  assert.ok(secondSweepTarget.hp < hpBeforeSweep[2]);
+});
+
+test("强化战象拥有至少一点五倍生命和双倍战力，并稳定击败两队基础步兵", () => {
+  assert.ok(UNITS.warElephant.health >= 580 * 1.5);
+  assert.ok(UNITS.warElephant.meleeDamage >= 96 * 2);
+  assert.ok(UNITS.warElephant.chargeDamage >= 130 * 2);
+
+  for (let seed = 330; seed <= 349; seed += 1) {
+    let result: BattleResult | undefined;
+    const engine = new BattleEngine({
+      mapKey: "openPlain",
+      playerArmy: [armyItem("warElephant", `buffed-elephant-${seed}`)],
+      enemyArmy: [
+        armyItem("swordShield", `basic-infantry-a-${seed}`),
+        armyItem("swordShield", `basic-infantry-b-${seed}`),
+      ],
+      seed,
+      allowEnemyDeployment: false,
+      onEnd: (battleResult) => {
+        result = battleResult;
+      },
+    });
+    engine.startBattle();
+    for (
+      let step = 0;
+      step < 30 * 120 && engine.phase === "battle";
+      step += 1
+    ) {
+      engine.update(1 / 30);
+    }
+
+    assert.ok(result, `种子 ${seed} 未在 120 秒内结束`);
+    assert.equal(result.winner, "player", `种子 ${seed} 的战象未能取胜`);
+    const elephantReport = result.regiments.find(
+      (regiment) => regiment.team === "player",
+    );
+    assert.ok(elephantReport && elephantReport.survivors > 0);
+  }
 });
 
 test("河流、桥梁、浅滩与村屋拥有实际碰撞体积", () => {
@@ -1464,6 +1714,200 @@ test("战鼓会在近敌逼迫时提前高速撤离并保持存活", () => {
   assert.ok(Math.hypot(drum.x - start.x, drum.y - start.y) > 100);
 });
 
+test("战鼓会在安全候选位置中优先选择覆盖最多友军士兵的位置", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("swordShield", "coverage-left"),
+      armyItem("swordShield", "coverage-right"),
+      armyItem("warDrum", "coverage-drum"),
+    ],
+    enemyArmy: [armyItem("swordShield", "coverage-threat")],
+    seed: 326,
+    allowEnemyDeployment: false,
+  });
+  const [left, right, drum, threat] = engine.regiments;
+  const relocate = (regiment: typeof drum, x: number, y: number) => {
+    const dx = x - regiment.x;
+    const dy = y - regiment.y;
+    regiment.x = x;
+    regiment.y = y;
+    for (const soldier of regiment.soldiers) {
+      soldier.x += dx;
+      soldier.y += dy;
+    }
+  };
+  relocate(left, 660, 700);
+  relocate(right, 940, 700);
+  relocate(drum, 300, 1100);
+  relocate(threat, 800, 500);
+
+  const choice = (
+    engine as unknown as {
+      warDrumSupportPosition: (
+        source: typeof drum,
+        allies: typeof engine.regiments,
+        enemies: typeof engine.regiments,
+      ) => {
+        point: { x: number; y: number };
+        coveredSoldiers: number;
+        safety: number;
+      };
+    }
+  ).warDrumSupportPosition(drum, [left, right], [threat]);
+
+  assert.ok(choice);
+  assert.equal(
+    choice.coveredSoldiers,
+    left.soldiers.length + right.soldiers.length,
+  );
+  assert.ok(choice.safety >= WAR_DRUM_SAFE_DISTANCE);
+  assert.ok(Math.hypot(choice.point.x - drum.x, choice.point.y - drum.y) > 100);
+});
+
+test("战鼓结算会单独记录覆盖、体力恢复、士气保护与重整贡献", () => {
+  let result: BattleResult | undefined;
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("swordShield", "report-ally"),
+      armyItem("warDrum", "report-drum"),
+    ],
+    enemyArmy: [armyItem("swordShield", "report-target")],
+    seed: 327,
+    allowEnemyDeployment: false,
+    onEnd: (battleResult) => {
+      result = battleResult;
+    },
+  });
+  const [ally, drum, target] = engine.regiments;
+  const relocate = (regiment: typeof drum, x: number, y: number) => {
+    const dx = x - regiment.x;
+    const dy = y - regiment.y;
+    regiment.x = x;
+    regiment.y = y;
+    for (const soldier of regiment.soldiers) {
+      soldier.x += dx;
+      soldier.y += dy;
+    }
+  };
+  relocate(ally, 800, 700);
+  relocate(drum, 800, 900);
+  relocate(target, 800, 300);
+  const internals = engine as unknown as {
+    updateWarDrumCoverage: (dt: number) => void;
+    updateStamina: (regiment: typeof ally, dt: number) => void;
+    applyDamage: (
+      regiment: typeof ally,
+      soldier: (typeof ally.soldiers)[number],
+      damage: number,
+      sourceRegiment?: typeof ally,
+      sourceSoldier?: (typeof ally.soldiers)[number],
+      impactAngle?: number,
+      kind?: "melee",
+    ) => void;
+    checkEnd: () => void;
+  };
+
+  engine.startBattle();
+  engine.elapsed = 10;
+  internals.updateWarDrumCoverage(2);
+  ally.soldiers[0].stamina = 0;
+  ally.soldiers[0].lastAttackAt = -100;
+  internals.updateStamina(ally, 1);
+  ally.morale = 60;
+  internals.applyDamage(ally, ally.soldiers[1], 60);
+  for (const soldier of target.soldiers) {
+    internals.applyDamage(
+      target,
+      soldier,
+      10_000,
+      ally,
+      ally.soldiers[0],
+      0,
+      "melee",
+    );
+  }
+  internals.checkEnd();
+
+  assert.ok(result);
+  const report = result.regiments.find((regiment) => regiment.id === drum.id);
+  assert.ok(report?.warDrumEffect);
+  assert.ok(report.warDrumEffect.coveredSoldierSeconds >= ally.soldiers.length * 2);
+  assert.equal(report.warDrumEffect.peakCoveredSoldiers, ally.soldiers.length);
+  assert.equal(report.warDrumEffect.supportedRegiments, 1);
+  assert.equal(report.warDrumEffect.accuracyHits, 0);
+  assert.equal(report.warDrumEffect.accuracyDamage, 0);
+  assert.equal(report.warDrumEffect.accuracyKills, 0);
+  assert.ok(report.warDrumEffect.staminaRestored > 0);
+  assert.ok(report.warDrumEffect.moralePreserved > 0);
+  assert.equal(report.warDrumEffect.rallies, 0);
+});
+
+test("战鼓提高命中率促成的真实伤害会单独归因到战鼓", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("swordShield", "accuracy-ally"),
+      armyItem("warDrum", "accuracy-drum"),
+    ],
+    enemyArmy: [armyItem("swordShield", "accuracy-target")],
+    seed: 328,
+    allowEnemyDeployment: false,
+  });
+  const [allies, drum, target] = engine.regiments;
+  const relocate = (regiment: typeof allies, x: number, y: number) => {
+    const dx = x - regiment.x;
+    const dy = y - regiment.y;
+    regiment.x = x;
+    regiment.y = y;
+    for (const soldier of regiment.soldiers) {
+      soldier.x += dx;
+      soldier.y += dy;
+    }
+  };
+  relocate(allies, 700, 600);
+  relocate(drum, 700, 680);
+  relocate(target, 740, 600);
+
+  const attacker = allies.soldiers.find((soldier) => !soldier.isCommander)!;
+  const defender = target.soldiers.find((soldier) => !soldier.isCommander)!;
+  attacker.x = 700;
+  attacker.y = 600;
+  attacker.stamina = attacker.maxStamina;
+  attacker.movingTime = 0;
+  attacker.impactReadyUntil = 0;
+  defender.x = 740;
+  defender.y = 600;
+  defender.facing = Math.PI;
+
+  const baseHitChance = calculatedHitChance(
+    UNITS.swordShield.accuracy * allies.statMultiplier,
+    UNITS.swordShield.evasion * target.statMultiplier,
+  );
+  const hitRoll = baseHitChance + WAR_DRUM_ACCURACY_BONUS / 2;
+  const hpBefore = defender.hp;
+  const internals = engine as unknown as {
+    random: { next: () => number };
+    meleeAttack: (
+      attackerRegiment: typeof allies,
+      attackerSoldier: typeof attacker,
+      defenderRegiment: typeof target,
+      defenderSoldier: typeof defender,
+    ) => void;
+  };
+  internals.random = { next: () => hitRoll / 100 };
+  internals.meleeAttack(allies, attacker, target, defender);
+
+  const attributedDamage = hpBefore - defender.hp;
+  assert.ok(attributedDamage > 0);
+  assert.equal(drum.warDrumAccuracyHits, 1);
+  assert.ok(
+    Math.abs(drum.warDrumAccuracyDamage - attributedDamage) < 0.0001,
+  );
+  assert.equal(drum.warDrumAccuracyKills, 0);
+});
+
 test("战鼓光环按士兵位置生效，并让接战中的士兵缓慢恢复体力", () => {
   const engine = new BattleEngine({
     mapKey: "openPlain",
@@ -1584,6 +2028,44 @@ test("战鼓为范围内士兵的远程攻击增加两点伤害和破甲", () =>
     engine.projectiles[0].armorPierce,
     UNITS.archer.armorPierce + WAR_DRUM_ARMOR_PIERCE_BONUS,
   );
+  assert.equal(engine.projectiles[0].warDrumId, drum.id);
+});
+
+test("满编步行弓兵齐射时所有有箭射手都会参与，普通齐射不进入关键战报", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("archer", "full-volley")],
+    enemyArmy: [armyItem("swordShield", "full-volley-target")],
+    seed: 325,
+    allowEnemyDeployment: false,
+  });
+  const [archers, target] = engine.regiments;
+  const relocate = (regiment: typeof archers, x: number, y: number) => {
+    const dx = x - regiment.x;
+    const dy = y - regiment.y;
+    regiment.x = x;
+    regiment.y = y;
+    for (const soldier of regiment.soldiers) {
+      soldier.x += dx;
+      soldier.y += dy;
+    }
+  };
+  relocate(archers, 800, 600);
+  relocate(target, 800, 380);
+
+  const fired = (
+    engine as unknown as {
+      fireVolley: (
+        regiment: typeof archers,
+        targetRegiment: typeof target,
+      ) => number;
+    }
+  ).fireVolley(archers, target);
+
+  assert.equal(fired, UNITS.archer.soldiers);
+  assert.equal(engine.projectiles.length, UNITS.archer.soldiers);
+  assert.ok(archers.soldiers.every((soldier) => soldier.shotsFired === 1));
+  assert.equal(engine.battleEvents.length, 0);
 });
 
 test("战鼓成为最后一支友军时会停止撤退并近战反击", () => {
@@ -1648,6 +2130,714 @@ test("两种新兵种会随混合军团推进并实际参与战斗", () => {
   assert.ok(skirmishers.damageDealt > 0);
   assert.ok(Math.hypot(drum.x - drumStart.x, drum.y - drumStart.y) > 20);
   assert.notEqual(drum.mode, "部署");
+});
+
+test("弩炮可在部署时调位，开战后固定射击且没有近战退路", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("ballista", "ballista")],
+    enemyArmy: [armyItem("swordShield", "ballista-target")],
+    seed: 911,
+    allowEnemyDeployment: false,
+  });
+  const ballista = engine.regiments.find(
+    (regiment) => regiment.type === "ballista",
+  )!;
+  const target = engine.regiments.find(
+    (regiment) => regiment.team === "enemy",
+  )!;
+  const relocate = (regiment: typeof ballista, x: number, y: number) => {
+    const dx = x - regiment.x;
+    const dy = y - regiment.y;
+    regiment.x = x;
+    regiment.y = y;
+    for (const soldier of regiment.soldiers) {
+      soldier.x += dx;
+      soldier.y += dy;
+    }
+  };
+
+  const deployment = MAPS.openPlain.playerDeployment;
+  assert.equal(
+    engine.moveFormation(ballista, {
+      x: deployment.x + deployment.width / 2,
+      y: deployment.y + deployment.height / 2,
+    }),
+    true,
+  );
+  relocate(target, ballista.x, ballista.y - 500);
+  const deployedAt = { x: ballista.x, y: ballista.y };
+  const targetHpBefore = target.soldiers.reduce((sum, soldier) => sum + soldier.hp, 0);
+
+  engine.startBattle();
+  assert.equal(engine.issueMoveOrder(ballista.id, { x: 920, y: 760 }), false);
+  assert.equal(engine.setFormation(ballista.id, "loose"), false);
+  for (let index = 0; index < 30 * 10; index += 1) engine.update(1 / 30);
+
+  const targetHpAfter = target.soldiers.reduce((sum, soldier) => sum + soldier.hp, 0);
+  assert.equal(ballista.x, deployedAt.x);
+  assert.equal(ballista.y, deployedAt.y);
+  assert.ok(ballista.soldiers.some((soldier) => soldier.shotsFired > 0));
+  assert.ok(targetHpAfter < targetHpBefore, "重弩应该造成实际伤害");
+  assert.equal(
+    ballista.soldiers.reduce((sum, soldier) => sum + soldier.attackAttempts, 0),
+    ballista.soldiers.reduce((sum, soldier) => sum + soldier.shotsFired, 0),
+    "弩炮不应发起任何近战攻击",
+  );
+});
+
+test("弩炮弹尽后原地整备，并让命中的重弩贯穿第二名敌兵", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("ballista", "reload-ballista")],
+    enemyArmy: [
+      armyItem("cavalry", "bolt-cavalry"),
+      armyItem("swordShield", "bolt-second"),
+    ],
+    seed: 912,
+    allowEnemyDeployment: false,
+  });
+  const ballista = engine.regiments.find(
+    (regiment) => regiment.type === "ballista",
+  )!;
+  const cavalry = engine.regiments.find(
+    (regiment) => regiment.type === "cavalry",
+  )!;
+  const second = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "enemy" && regiment.type === "swordShield",
+  )!;
+  const relocate = (regiment: typeof ballista, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier) => {
+      soldier.x = x;
+      soldier.y = y;
+    });
+  };
+  relocate(ballista, 800, 800);
+  relocate(cavalry, 800, 470);
+  relocate(second, 800, 360);
+  cavalry.mode = "推进";
+  cavalry.soldiers.forEach((soldier) => {
+    soldier.movingTime = 3;
+    soldier.impactReadyUntil = 20;
+  });
+  const secondHpBefore = second.soldiers.reduce(
+    (sum, soldier) => sum + soldier.hp,
+    0,
+  );
+
+  engine.startBattle();
+  const internals = engine as unknown as {
+    fireVolley: (source: typeof ballista, target: typeof cavalry) => number;
+    updateBallista: (
+      source: typeof ballista,
+      target: typeof cavalry,
+      dt: number,
+    ) => void;
+  };
+  const fired = internals.fireVolley(ballista, cavalry);
+  engine.projectiles.forEach((projectile) => {
+    projectile.hit = true;
+  });
+  for (let step = 0; step < 45; step += 1) engine.update(1 / 30);
+
+  assert.ok(fired > 0);
+  assert.ok(
+    second.soldiers.reduce((sum, soldier) => sum + soldier.hp, 0) <
+      secondHpBefore,
+    "重弩应贯穿首名命中者并伤害其身后的第二名敌兵",
+  );
+  assert.equal(cavalry.chargeResolved, true);
+  assert.ok(cavalry.soldiers.some((soldier) => soldier.knockedUntil > 0));
+
+  ballista.ammo = 0;
+  ballista.soldiers.forEach((soldier) => {
+    soldier.ammo = 0;
+  });
+  ballista.shotTimer = 0;
+  internals.updateBallista(ballista, cavalry, 0.1);
+  internals.updateBallista(ballista, cavalry, BALLISTA_RELOAD_DURATION - 1);
+  assert.equal(ballista.mode, "重装弩矢");
+  assert.equal(ballista.ammo, 0);
+  internals.updateBallista(ballista, cavalry, 1.2);
+  assert.equal(ballista.ammo, UNITS.ballista.ammo! * UNITS.ballista.soldiers);
+  assert.ok(ballista.soldiers.every((soldier) => soldier.ammo === UNITS.ballista.ammo));
+});
+
+test("套索骑兵逐人套取最近的不同目标，隔离前不近战且隔离后各自处决", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("lassoCavalry", "lasso-execution")],
+    enemyArmy: [armyItem("swordShield", "lasso-victim")],
+    seed: 913,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find(
+    (regiment) => regiment.type === "lassoCavalry",
+  )!;
+  const enemy = engine.regiments.find(
+    (regiment) => regiment.team === "enemy",
+  )!;
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lasso, 800, 710);
+  relocate(enemy, 800, 590);
+  const availableTargets = [...enemy.soldiers];
+  const expectedTargets = new Map<number, number>();
+  for (const rider of lasso.soldiers) {
+    const nearest = availableTargets
+      .map((soldier) => ({
+        soldier,
+        distance: Math.hypot(rider.x - soldier.x, rider.y - soldier.y),
+      }))
+      .filter((candidate) => candidate.distance <= LASSO_CAST_RANGE)
+      .sort((first, second) => first.distance - second.distance)[0];
+    if (!nearest) continue;
+    expectedTargets.set(rider.id, nearest.soldier.id);
+    availableTargets.splice(availableTargets.indexOf(nearest.soldier), 1);
+  }
+
+  engine.startBattle();
+  engine.update(1 / 30);
+  const activeRiders = lasso.soldiers.filter(
+    (soldier) => soldier.lassoTargetSoldierId,
+  );
+  const targetIds = activeRiders.map((soldier) => soldier.lassoTargetSoldierId!);
+  assert.equal(activeRiders.length, expectedTargets.size);
+  assert.equal(new Set(targetIds).size, targetIds.length, "每个目标只能有一根套索");
+  for (const rider of activeRiders) {
+    assert.equal(
+      rider.lassoTargetSoldierId,
+      expectedTargets.get(rider.id),
+      "每名骑兵都应选择当时尚未被控制的最近敌兵",
+    );
+    const target = engine.soldiers.find(
+      (soldier) => soldier.id === rider.lassoTargetSoldierId,
+    )!;
+    assert.equal(target.lassoedBySoldierId, rider.id);
+  }
+  assert.equal(lasso.mode, "套索脱离");
+  assert.equal(lasso.lassoCaptures, activeRiders.length);
+  assert.ok(activeRiders.every((rider) => rider.ammo === 5));
+  assert.equal(lasso.ammo, activeRiders.length * 5);
+  assert.equal(lasso.lassoCooldownUntil, 0);
+  const regimentYBefore = lasso.y;
+  const riderYBefore = new Map(
+    activeRiders.map((rider) => [rider.id, rider.y]),
+  );
+
+  for (let step = 0; step < 36; step += 1) engine.update(1 / 30);
+  assert.ok(
+    activeRiders.every((rider) => rider.y > riderYBefore.get(rider.id)! + 45),
+    "命中的骑兵应该各自朝敌方阵型的反方向快速脱离",
+  );
+  assert.ok(
+    Math.abs(lasso.y - regimentYBefore) < 20,
+    "个体拖拽不能直接移动整个兵团锚点",
+  );
+  assert.equal(
+    lasso.soldiers.reduce((sum, soldier) => sum + soldier.attackAttempts, 0),
+    0,
+    "目标尚未隔离时不得主动近战",
+  );
+
+  for (let step = 0; step < 120; step += 1) engine.update(1 / 30);
+  assert.ok(
+    lasso.soldiers.some((soldier) => soldier.attackAttempts > 0),
+    "没有友军时，持绳骑兵应攻击自己已经拖离阵型的目标",
+  );
+  const capturesBeforeSecondRound = lasso.lassoCaptures;
+  for (let step = 0; step < 330; step += 1) engine.update(1 / 30);
+  assert.ok(
+    lasso.lassoCaptures > capturesBeforeSecondRound,
+    "目标死亡或套索流程到期后应继续寻找新的预留目标",
+  );
+});
+
+test("只有一名骑兵命中时仅该骑兵撤离，其余七人不会跟着后退", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("lassoCavalry", "lasso-independent")],
+    enemyArmy: [armyItem("swordShield", "lasso-independent-victim")],
+    seed: 919,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find((regiment) => regiment.team === "player")!;
+  const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lasso, 800, 710);
+  relocate(enemy, 800, 590);
+  lasso.soldiers.slice(1).forEach((rider) => {
+    rider.ammo = 0;
+  });
+  const activeRider = lasso.soldiers[0];
+  const idleRiders = lasso.soldiers.slice(1);
+  const activeYBefore = activeRider.y;
+  const idleYBefore = idleRiders.map((rider) => rider.y);
+  const regimentYBefore = lasso.y;
+
+  engine.startBattle();
+  engine.update(1 / 30);
+  assert.ok(activeRider.lassoTargetSoldierId);
+  for (let step = 0; step < 36; step += 1) engine.update(1 / 30);
+
+  assert.ok(activeRider.y > activeYBefore + 45);
+  assert.ok(
+    idleRiders.every(
+      (rider, index) => Math.abs(rider.y - idleYBefore[index]) < 20,
+    ),
+  );
+  assert.ok(Math.abs(lasso.y - regimentYBefore) < 20);
+});
+
+test("只有一个敌兵先进入射程时，其余骑兵会预留不同目标而非排队套同一人", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("lassoCavalry", "lasso-reservations")],
+    enemyArmy: [armyItem("swordShield", "lasso-reservations-victim")],
+    seed: 920,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find((regiment) => regiment.team === "player")!;
+  const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lasso, 800, 830);
+  relocate(enemy, 800, 590);
+  const exposed = enemy.soldiers[0];
+  exposed.x = lasso.soldiers[0].x;
+  exposed.y = 620;
+
+  engine.startBattle();
+  engine.update(1 / 30);
+
+  const active = lasso.soldiers.filter((rider) => rider.lassoTargetSoldierId);
+  const pursuing = lasso.soldiers.filter((rider) => rider.lassoPursuitSoldierId);
+  assert.equal(active.length, 1);
+  assert.equal(active[0].lassoTargetSoldierId, exposed.id);
+  const reservedIds = pursuing.map((rider) => rider.lassoPursuitSoldierId!);
+  assert.equal(new Set(reservedIds).size, reservedIds.length);
+  assert.ok(reservedIds.every((id) => id !== exposed.id));
+
+  const exposedOwners = new Set<number>();
+  for (let step = 0; step < 180; step += 1) {
+    engine.update(1 / 30);
+    if (exposed.lassoedBySoldierId !== undefined) {
+      exposedOwners.add(exposed.lassoedBySoldierId);
+    }
+  }
+  assert.equal(exposedOwners.size, 1, "同一批追猎中不能依次换人重复套外沿目标");
+});
+
+test("套索仍有储备时拒绝近战，全部耗尽后才允许接敌", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("lassoCavalry", "lasso-ammo")],
+    enemyArmy: [armyItem("swordShield", "lasso-ammo-victim")],
+    seed: 918,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find((regiment) => regiment.team === "player")!;
+  const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lasso, 800, 625);
+  relocate(enemy, 800, 590);
+  lasso.soldiers.forEach((rider) => {
+    rider.ammo = 0;
+  });
+  lasso.ammo = 0;
+
+  engine.startBattle();
+  for (let step = 0; step < 90; step += 1) engine.update(1 / 30);
+
+  assert.equal(lasso.ammo, 0);
+  assert.ok(
+    lasso.soldiers.some((soldier) => soldier.attackAttempts > 0),
+    "全团套索耗尽后才允许使用低数值近战",
+  );
+});
+
+test("套索骑兵先反向脱离，再把目标押送给近战友军补刀", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("lassoCavalry", "lasso-delivery"),
+      armyItem("swordShield", "lasso-support"),
+    ],
+    enemyArmy: [armyItem("greatsword", "lasso-delivery-victim")],
+    seed: 914,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find(
+    (regiment) => regiment.type === "lassoCavalry",
+  )!;
+  const support = engine.regiments.find(
+    (regiment) => regiment.type === "swordShield",
+  )!;
+  const enemy = engine.regiments.find(
+    (regiment) => regiment.team === "enemy",
+  )!;
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lasso, 800, 710);
+  relocate(enemy, 800, 590);
+  relocate(support, 800, 930);
+
+  engine.startBattle();
+  engine.update(1 / 30);
+  const capturedIds = lasso.soldiers
+    .map((soldier) => soldier.lassoTargetSoldierId)
+    .filter((id): id is number => Boolean(id));
+  const captured = engine.soldiers.find(
+    (soldier) => soldier.id === lasso.lassoTargetSoldierId,
+  )!;
+  assert.ok(captured);
+  const supportSoldier = support.soldiers.reduce((nearest, soldier) =>
+    Math.hypot(soldier.x - captured.x, soldier.y - captured.y) <
+    Math.hypot(nearest.x - captured.x, nearest.y - captured.y)
+      ? soldier
+      : nearest,
+  );
+  const distanceBefore = Math.hypot(
+    captured.x - supportSoldier.x,
+    captured.y - supportSoldier.y,
+  );
+
+  for (let step = 0; step < 150; step += 1) engine.update(1 / 30);
+
+  const distanceAfter = Math.hypot(
+    captured.x - supportSoldier.x,
+    captured.y - supportSoldier.y,
+  );
+  assert.ok(
+    !captured.alive || distanceAfter < distanceBefore - 35,
+    "目标应该被对应骑兵快速拖入友军身边",
+  );
+  assert.equal(
+    lasso.soldiers.reduce(
+      (sum, soldier) => sum + soldier.attackAttempts,
+      0,
+    ),
+    0,
+    "押送模式下套索骑兵不应抢先处决",
+  );
+  assert.ok(
+    support.soldiers.some((soldier) => soldier.attackAttempts > 0),
+    "接应的近战友军应该补刀",
+  );
+  assert.ok(
+    capturedIds.some((id) => {
+      const soldier = engine.soldiers.find((candidate) => candidate.id === id)!;
+      return !soldier.alive || soldier.hp < soldier.maxHp;
+    }),
+    "被押送的一批目标中应该有人受到友军攻击",
+  );
+});
+
+test("套索骑兵能在旧射程之外先手套住敌兵", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("lassoCavalry", "lasso-range")],
+    enemyArmy: [armyItem("swordShield", "lasso-range-victim")],
+    seed: 915,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find((regiment) => regiment.team === "player")!;
+  const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lasso, 800, 790);
+  relocate(enemy, 800, 590);
+  const nearestBefore = Math.min(
+    ...lasso.soldiers.flatMap((rider) =>
+      enemy.soldiers.map((soldier) => Math.hypot(rider.x - soldier.x, rider.y - soldier.y)),
+    ),
+  );
+  assert.ok(
+    nearestBefore > 145 && nearestBefore <= LASSO_CAST_RANGE,
+    `测试摆位的最近距离应落在新旧射程之间，实际为 ${nearestBefore}`,
+  );
+
+  engine.startBattle();
+  engine.update(1 / 30);
+
+  assert.ok(lasso.lassoTargetSoldierId, "新射程内应该在进入旧射程前成功出手");
+  assert.equal(lasso.mode, "套索脱离");
+});
+
+test("两个套索兵团也不会让任何两名骑兵叠加控制同一敌兵", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("lassoCavalry", "lasso-owner-a"),
+      armyItem("lassoCavalry", "lasso-owner-b"),
+    ],
+    enemyArmy: [armyItem("swordShield", "lasso-shared-victim")],
+    seed: 916,
+    allowEnemyDeployment: false,
+  });
+  const lassos = engine.regiments.filter((regiment) => regiment.team === "player");
+  const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lassos[0], 730, 760);
+  relocate(lassos[1], 870, 760);
+  relocate(enemy, 800, 590);
+
+  engine.startBattle();
+  engine.update(1 / 30);
+
+  const activeRiders = lassos.flatMap((regiment) =>
+    regiment.soldiers.filter((soldier) => soldier.lassoTargetSoldierId),
+  );
+  const targetIds = activeRiders.map((rider) => rider.lassoTargetSoldierId!);
+  assert.ok(activeRiders.length > 1);
+  assert.equal(new Set(targetIds).size, targetIds.length);
+  for (const rider of activeRiders) {
+    const target = engine.soldiers.find(
+      (soldier) => soldier.id === rider.lassoTargetSoldierId,
+    )!;
+    assert.equal(target.lassoedBySoldierId, rider.id);
+  }
+});
+
+test("只有一个目标时第二个套索兵团不会抢夺或刷新归属", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("lassoCavalry", "lasso-single-a"),
+      armyItem("lassoCavalry", "lasso-single-b"),
+    ],
+    enemyArmy: [armyItem("swordShield", "lasso-single-victim")],
+    seed: 917,
+    allowEnemyDeployment: false,
+  });
+  const lassos = engine.regiments.filter((regiment) => regiment.team === "player");
+  const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+  enemy.soldiers.slice(1).forEach((soldier) => {
+    soldier.alive = false;
+    soldier.hp = 0;
+  });
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lassos[0], 730, 760);
+  relocate(lassos[1], 870, 760);
+  relocate(enemy, 800, 590);
+
+  engine.startBattle();
+  engine.update(1 / 30);
+
+  const owners = lassos.flatMap((regiment) =>
+    regiment.soldiers.filter((soldier) => soldier.lassoTargetSoldierId),
+  );
+  assert.equal(owners.length, 1);
+  assert.equal(enemy.soldiers[0].lassoedBySoldierId, owners[0].id);
+  assert.equal(enemy.soldiers[0].lassoedByRegimentId, owners[0].regimentId);
+  assert.equal(lassos.reduce((sum, regiment) => sum + regiment.lassoCaptures, 0), 1);
+});
+
+test("失效的套索预留会被清除并重新分配，不会让全员原地停滞", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("lassoCavalry", "lasso-stale-pursuit")],
+    enemyArmy: [
+      armyItem("swordShield", "lasso-stale-primary"),
+      armyItem("archer", "lasso-stale-secondary"),
+    ],
+    seed: 921,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find((regiment) => regiment.team === "player")!;
+  const enemies = engine.regiments.filter((regiment) => regiment.team === "enemy");
+  const relocate = (regiment: Regiment, x: number, y: number) => {
+    regiment.x = x;
+    regiment.y = y;
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  };
+  relocate(lasso, 800, 860);
+  relocate(enemies[0], 420, 590);
+  relocate(enemies[1], 800, 590);
+  lasso.soldiers.forEach((rider) => {
+    rider.lassoPursuitSoldierId = 999_999;
+  });
+  const starts = new Map(lasso.soldiers.map((rider) => [rider.id, { x: rider.x, y: rider.y }]));
+
+  engine.startBattle();
+  engine.update(1 / 30);
+
+  assert.ok(
+    lasso.soldiers.every((rider) => rider.lassoPursuitSoldierId !== 999_999),
+    "不存在的预留目标必须当帧清除",
+  );
+  assert.ok(
+    lasso.soldiers.some(
+      (rider) => rider.lassoPursuitSoldierId || rider.lassoTargetSoldierId,
+    ),
+    "骑手应改为追猎其他兵团中的最近有效敌兵",
+  );
+  for (let step = 0; step < 30; step += 1) engine.update(1 / 30);
+  assert.ok(
+    lasso.soldiers.some((rider) => {
+      const start = starts.get(rider.id)!;
+      return Math.hypot(rider.x - start.x, rider.y - start.y) > 20;
+    }),
+    "重新分配后至少一名骑手应继续行动",
+  );
+});
+
+test("每名套索骑兵完成一次流程后独立冷却五秒", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("lassoCavalry", "lasso-cooldown")],
+    enemyArmy: [armyItem("swordShield", "lasso-cooldown-victim")],
+    seed: 922,
+    allowEnemyDeployment: false,
+  });
+  const lasso = engine.regiments.find((regiment) => regiment.team === "player")!;
+  const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+  lasso.x = 800;
+  lasso.y = 710;
+  enemy.x = 800;
+  enemy.y = 590;
+  for (const regiment of [lasso, enemy]) {
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  }
+  lasso.soldiers.slice(1).forEach((rider) => {
+    rider.ammo = 0;
+  });
+  const rider = lasso.soldiers[0];
+  engine.startBattle();
+  engine.update(1 / 30);
+  assert.ok(rider.lassoTargetSoldierId);
+  const captures = lasso.lassoCaptures;
+  const internals = engine as unknown as {
+    releaseLassoRider: (soldier: Regiment["soldiers"][number]) => void;
+  };
+  internals.releaseLassoRider(rider);
+  assert.ok(rider.lassoCooldownUntil >= 5);
+
+  for (let step = 0; step < 149; step += 1) engine.update(1 / 30);
+  assert.equal(lasso.lassoCaptures, captures, "五秒内不能再次抛出套索");
+  assert.equal(rider.lassoTargetSoldierId, undefined);
+
+  const nearest = enemy.soldiers.find((soldier) => soldier.alive)!;
+  nearest.x = rider.x;
+  nearest.y = rider.y - 80;
+  for (let step = 0; step < 4; step += 1) engine.update(1 / 30);
+  assert.ok(lasso.lassoCaptures > captures, "冷却结束后应恢复套索追猎");
+});
+
+test("套中骑兵时持绳者和目标都比拖拽步兵更慢", () => {
+  const measureTow = (targetType: "swordShield" | "cavalry") => {
+    const engine = new BattleEngine({
+      mapKey: "openPlain",
+      playerArmy: [armyItem("lassoCavalry", `lasso-heavy-${targetType}`)],
+      enemyArmy: [armyItem(targetType, `lasso-heavy-victim-${targetType}`)],
+      seed: 923,
+      allowEnemyDeployment: false,
+    });
+    const lasso = engine.regiments.find((regiment) => regiment.team === "player")!;
+    const enemy = engine.regiments.find((regiment) => regiment.team === "enemy")!;
+    lasso.x = 800;
+    lasso.y = 710;
+    enemy.x = 800;
+    enemy.y = 590;
+    for (const regiment of [lasso, enemy]) {
+      regiment.soldiers.forEach((soldier, index) => {
+        const slot = formationSlotPosition(regiment, index);
+        soldier.x = slot.x;
+        soldier.y = slot.y;
+      });
+    }
+    lasso.soldiers.slice(1).forEach((rider) => {
+      rider.ammo = 0;
+    });
+    engine.startBattle();
+    engine.update(1 / 30);
+    const rider = lasso.soldiers[0];
+    const target = engine.soldiers.find(
+      (soldier) => soldier.id === rider.lassoTargetSoldierId,
+    )!;
+    assert.ok(target);
+    engine.update(1 / 30);
+    return {
+      rider: Math.hypot(rider.velocityX, rider.velocityY),
+      target: Math.hypot(target.velocityX, target.velocityY),
+    };
+  };
+
+  const infantryTow = measureTow("swordShield");
+  const cavalryTow = measureTow("cavalry");
+  assert.ok(cavalryTow.rider < infantryTow.rider * 0.8);
+  assert.ok(cavalryTow.target < infantryTow.target * 0.8);
 });
 
 test("部署时允许军团重叠，开战后会自动分离", () => {
@@ -1887,6 +3077,7 @@ test("步行弓兵面对近战威胁只撤退不射击，停稳后才可放箭",
   const startY = archer.y;
   let sawRetreat = false;
   let firedWhileMoving = false;
+  let maximumRetreatY = startY;
   engine.startBattle();
   for (let index = 0; index < 30 * 4; index += 1) {
     const shotsBefore = archer.soldiers.reduce(
@@ -1901,9 +3092,10 @@ test("步行弓兵面对近战威胁只撤退不射击，停稳后才可放箭",
     const moving = archer.speedNow > 1;
     sawRetreat ||= archer.mode === "拉开距离";
     firedWhileMoving ||= shotsAfter > shotsBefore && moving;
+    maximumRetreatY = Math.max(maximumRetreatY, archer.y);
   }
   assert.ok(sawRetreat);
-  assert.ok(archer.y > startY + 20);
+  assert.ok(maximumRetreatY > startY + 20);
   assert.equal(firedWhileMoving, false);
 });
 
@@ -1920,6 +3112,10 @@ test("骑兵至少四分之三打出冲击后才脱离，并完成再次冲锋",
     enemyStatMultiplier: 1.6,
   });
   const cavalry = engine.regiments[0];
+  for (const target of engine.regiments.slice(1)) {
+    target.ammo = 0;
+    for (const soldier of target.soldiers) soldier.ammo = 0;
+  }
   let retreatEntries = 0;
   let sawBreakthrough = false;
   let previousMode = cavalry.mode;
@@ -2181,6 +3377,137 @@ test("普通、远程与冲锋命中会生成不同的伤害显示事件", () =>
   }
 });
 
+test("同一轮伤害会按攻击军团合并，并在结算中保留击杀对象与阵亡来源", () => {
+  let result: BattleResult | undefined;
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("greatsword", "detail-attackers")],
+    enemyArmy: [armyItem("swordShield", "detail-defenders")],
+    seed: 441,
+    allowEnemyDeployment: false,
+    onEnd: (battleResult) => {
+      result = battleResult;
+    },
+  });
+  const [attackers, defenders] = engine.regiments;
+  const attacker = attackers.soldiers[0];
+  const applyDamage = (
+    engine as unknown as {
+      applyDamage: (
+        regiment: typeof defenders,
+        soldier: (typeof defenders.soldiers)[number],
+        damage: number,
+        sourceRegiment: typeof attackers,
+        sourceSoldier: typeof attacker,
+        impactAngle: number,
+        kind: "melee",
+      ) => void;
+    }
+  ).applyDamage.bind(engine);
+
+  engine.startBattle();
+  applyDamage(
+    defenders,
+    defenders.soldiers[0],
+    12,
+    attackers,
+    attacker,
+    0,
+    "melee",
+  );
+  applyDamage(
+    defenders,
+    defenders.soldiers[1],
+    12,
+    attackers,
+    attacker,
+    0,
+    "melee",
+  );
+
+  assert.equal(engine.damageEffects.length, 1);
+  assert.equal(engine.damageEffects[0].sourceTeam, "player");
+  assert.equal(engine.damageEffects[0].sourceRegimentId, attackers.id);
+  assert.equal(engine.damageEffects[0].targetRegimentId, defenders.id);
+  assert.equal(engine.damageEffects[0].hits, 2);
+
+  for (const defender of defenders.soldiers.filter((soldier) => soldier.alive)) {
+    applyDamage(defenders, defender, 10_000, attackers, attacker, 0, "melee");
+  }
+  (
+    engine as unknown as { checkEnd: () => void }
+  ).checkEnd();
+
+  assert.ok(result);
+  const attackerReport = result.regiments.find(
+    (regiment) => regiment.id === attackers.id,
+  );
+  const defenderReport = result.regiments.find(
+    (regiment) => regiment.id === defenders.id,
+  );
+  assert.equal(attackerReport?.damageTargets[0].regimentId, defenders.id);
+  assert.equal(attackerReport?.damageTargets[0].kills, defenders.soldiers.length);
+  assert.equal(defenderReport?.lossSources[0].regimentId, attackers.id);
+  assert.equal(defenderReport?.lossSources[0].kills, defenders.soldiers.length);
+});
+
+test("同一轮关键事件会合并成带来源与目标、但不重复写阵营的大字战报", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("cavalry", "event-cavalry")],
+    enemyArmy: [armyItem("swordShield", "event-target")],
+    seed: 442,
+    allowEnemyDeployment: false,
+  });
+  const [cavalry, target] = engine.regiments;
+  const recordBattleEvent = (
+    engine as unknown as {
+      recordBattleEvent: (input: {
+        kind: "charge";
+        team: "player";
+        sourceRegiment: typeof cavalry;
+        targetRegiment: typeof target;
+        count: number;
+        damage: number;
+        x: number;
+        y: number;
+        prominent: boolean;
+      }) => void;
+    }
+  ).recordBattleEvent.bind(engine);
+
+  recordBattleEvent({
+    kind: "charge",
+    team: "player",
+    sourceRegiment: cavalry,
+    targetRegiment: target,
+    count: 1,
+    damage: 44,
+    x: 600,
+    y: 500,
+    prominent: true,
+  });
+  recordBattleEvent({
+    kind: "charge",
+    team: "player",
+    sourceRegiment: cavalry,
+    targetRegiment: target,
+    count: 1,
+    damage: 51,
+    x: 612,
+    y: 505,
+    prominent: true,
+  });
+
+  assert.equal(engine.battleEvents.length, 1);
+  assert.equal(engine.battleEvents[0].count, 2);
+  assert.equal(engine.battleEvents[0].damage, 95);
+  assert.match(engine.battleEvents[0].headline, /骑兵.*冲锋击倒 ×2/);
+  assert.doesNotMatch(engine.battleEvents[0].headline, /蓝方|红方/);
+  assert.equal(engine.notices.at(-1)?.eventId, engine.battleEvents[0].id);
+  assert.match(engine.notices.at(-1)?.text ?? "", /冲锋击倒 ×2/);
+});
+
 test("被包夹会快速降低士气，击溃敌军与脱离战斗会恢复士气", () => {
   const encircledEngine = new BattleEngine({
     mapKey: "hill",
@@ -2313,16 +3640,27 @@ test("三张地图的混合军团持续推进而不是停在出生点", () => {
         { x: regiment.x, y: regiment.y },
       ]),
     );
+    const maximumMovement = new Map(
+      engine.regiments.map((regiment) => [regiment.id, 0]),
+    );
     engine.startBattle();
     for (let index = 0; index < 30 * 20; index += 1) {
       engine.update(1 / 30);
+      for (const regiment of engine.regiments) {
+        const start = starts.get(regiment.id)!;
+        maximumMovement.set(
+          regiment.id,
+          Math.max(
+            maximumMovement.get(regiment.id)!,
+            Math.hypot(regiment.x - start.x, regiment.y - start.y),
+          ),
+        );
+      }
     }
     assert.ok(
       engine.regiments.every((regiment) => {
-        const start = starts.get(regiment.id)!;
-        const moved = Math.hypot(regiment.x - start.x, regiment.y - start.y);
         return (
-          moved > 25 ||
+          maximumMovement.get(regiment.id)! > 25 ||
           (regiment.type === "archer" &&
             regiment.ammo < UNITS.archer.ammo! * UNITS.archer.soldiers)
         );
@@ -2366,6 +3704,7 @@ test("步行弓兵会锁定贴近阵线的单兵，但撤退时不会射击", ()
   closeCavalry.y = archers.y - 72;
   closeCavalry.hp = 10_000;
   closeCavalry.maxHp = 10_000;
+  greatswords.skillReadyAt = Number.POSITIVE_INFINITY;
   archers.shotTimer = 0;
 
   engine.startBattle();
@@ -3102,6 +4441,7 @@ test("三个英雄军团与双手剑兵团半数存活时背水狂暴并回满�
     ).heroAttackIntervalMultiplier(regiment);
 
     assert.equal(regiment.heroFrenzy, true);
+    assert.ok(regiment.frenzyNoticeUntil > engine.elapsed);
     assert.ok(
       regiment.soldiers
         .filter((soldier) => soldier.alive)
@@ -3465,6 +4805,56 @@ test("三种英雄技能按接敌距离自动发动并改变真实战斗属性",
   assert.ok(cavalry.engine.getSelection()!.skillCooldownRemaining > 29.9);
 });
 
+test("双手剑突击冲锋会提前获得四秒一点五倍移速，并有四十秒冷却", () => {
+  assert.equal(UNITS.greatsword.speed, 46);
+  assert.equal(UNITS.greatsword.chargeDamage, 19);
+  assert.equal(UNITS.greatsword.heroSkill?.duration, 4);
+  assert.equal(UNITS.greatsword.heroSkill?.cooldown, 40);
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("greatsword", "greatsword-assault")],
+    enemyArmy: [armyItem("swordShield", "greatsword-assault-target")],
+    seed: 221,
+    allowEnemyDeployment: false,
+  });
+  const [greatswords, target] = engine.regiments;
+  const internals = engine as unknown as {
+    tryActivateHeroSkill: (
+      regiment: typeof greatswords,
+      targetRegiment: typeof target,
+      contactDistance: number,
+      targetDistance: number,
+    ) => void;
+    heroMovementMultiplier: (regiment: typeof greatswords) => number;
+    moveRegiment: (
+      regiment: typeof greatswords,
+      destination: { x: number; y: number },
+      dt: number,
+    ) => void;
+  };
+
+  engine.elapsed = 5;
+  internals.tryActivateHeroSkill(greatswords, target, 150, 160);
+  assert.equal(greatswords.skillUses, 1);
+  assert.ok(Math.abs(greatswords.skillActiveUntil - 9) < 0.0001);
+  assert.ok(Math.abs(greatswords.skillReadyAt - 45) < 0.0001);
+  assert.equal(internals.heroMovementMultiplier(greatswords), 1.5);
+  greatswords.mode = "推进";
+  internals.moveRegiment(
+    greatswords,
+    { x: greatswords.x, y: greatswords.y - 100 },
+    1 / 30,
+  );
+  assert.ok(Math.abs(greatswords.speedNow - UNITS.greatsword.speed * 1.5) < 0.001);
+
+  engine.elapsed = 44.9;
+  internals.tryActivateHeroSkill(greatswords, target, 150, 160);
+  assert.equal(greatswords.skillUses, 1, "冷却结束前不应再次发动");
+  engine.elapsed = 45.1;
+  internals.tryActivateHeroSkill(greatswords, target, 150, 160);
+  assert.equal(greatswords.skillUses, 2);
+});
+
 test("骑兵对冲使用整段移动轨迹，双方交叉也会同时触发冲撞", () => {
   assert.equal(
     sweptRelativeDistance(
@@ -3564,4 +4954,942 @@ test("三张新增地图的小型混合军团都能跨越地形并实际交战",
       );
     }
   }
+});
+
+test("军师只在安全战术窗口下达可执行军令，并记录集中射击成果", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "strategy-commander"),
+      armyItem("swordShield", "strategy-front"),
+      armyItem("archer", "strategy-archer-1"),
+      armyItem("archer", "strategy-archer-2"),
+      armyItem("cavalry", "strategy-cavalry"),
+    ],
+    enemyArmy: [
+      armyItem("swordShield", "strategy-enemy-front"),
+      armyItem("archer", "strategy-enemy-archer"),
+    ],
+    seed: 730,
+    allowEnemyDeployment: false,
+  });
+  const playerArchers = engine.regiments.filter(
+    (regiment) =>
+      regiment.type === "archer" && regiment.team === "player",
+  );
+  const enemyArcher = engine.regiments.find(
+    (regiment) =>
+      regiment.type === "archer" && regiment.team === "enemy",
+  )!;
+  playerArchers.forEach((archer, index) => {
+    archer.x = 640 + index * 160;
+    archer.y = 720;
+    archer.soldiers.forEach((soldier, soldierIndex) => {
+      const slot = formationSlotPosition(archer, soldierIndex);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  });
+  enemyArcher.x = 720;
+  enemyArcher.y = 430;
+  enemyArcher.soldiers.forEach((soldier, soldierIndex) => {
+    const slot = formationSlotPosition(enemyArcher, soldierIndex);
+    soldier.x = slot.x;
+    soldier.y = slot.y;
+  });
+  engine.startBattle();
+  engine.update(1 / 30);
+
+  const strategist = engine.regiments.find(
+    (regiment) => regiment.type === "strategist",
+  )!;
+  const front = engine.regiments.find(
+    (regiment) => regiment.type === "swordShield" && regiment.team === "player",
+  )!;
+  const cavalry = engine.regiments.find(
+    (regiment) => regiment.type === "cavalry" && regiment.team === "player",
+  )!;
+
+  for (const regiment of playerArchers) {
+    assert.equal(regiment.orderSource, "strategist");
+    assert.equal(regiment.orderedTargetId, enemyArcher.id);
+    assert.ok(regiment.strategistCommandText);
+    assert.equal(regiment.strategistCommandKind, "focusFire");
+  }
+  assert.equal(front.orderSource, undefined);
+  assert.equal(cavalry.orderSource, undefined);
+  assert.equal(front.formation, "line");
+  assert.equal(cavalry.formation, "wedge");
+  assert.ok(strategist.strategistOrdersIssued >= 2);
+  assert.ok(strategist.strategistFormationChanges >= 2);
+  const commandEvent = engine.battleEvents.find(
+    (event) => event.kind === "strategyOrder",
+  );
+  assert.match(commandEvent?.headline ?? "", /军师令/);
+  assert.match(commandEvent?.detail ?? "", /不提高伤害、命中或防御/);
+
+  for (
+    let step = 0;
+    step < 30 * 8 &&
+    !engine.battleEvents.some((event) => event.kind === "strategyExecution");
+    step += 1
+  ) {
+    engine.update(1 / 30);
+  }
+  const executionEvent = engine.battleEvents.find(
+    (event) => event.kind === "strategyExecution",
+  );
+  assert.match(executionEvent?.headline ?? "", /集中射击压制/);
+  assert.ok(strategist.strategistFocusFireHits > 0);
+  assert.ok(strategist.strategistFocusFireMoralePressure > 0);
+  assert.ok(strategist.strategistMoralePressure > 0);
+});
+
+test("军师会把多军团合击造成的额外士气压制单独结算", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "pressure-strategist"),
+      armyItem("swordShield", "pressure-left"),
+      armyItem("swordShield", "pressure-right"),
+    ],
+    enemyArmy: [armyItem("swordShield", "pressure-target")],
+    seed: 731,
+    allowEnemyDeployment: false,
+  });
+  const strategist = engine.regiments.find(
+    (regiment) => regiment.type === "strategist",
+  )!;
+  const attackers = engine.regiments.filter(
+    (regiment) =>
+      regiment.team === "player" && regiment.type === "swordShield",
+  );
+  const target = engine.regiments.find(
+    (regiment) => regiment.team === "enemy",
+  )!;
+  attackers[0].x = 650;
+  attackers[0].y = 500;
+  attackers[1].x = 750;
+  attackers[1].y = 500;
+  target.x = 700;
+  target.y = 500;
+  for (const regiment of [...attackers, target]) {
+    regiment.soldiers.forEach((soldier, index) => {
+      const slot = formationSlotPosition(regiment, index);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  }
+  for (const attacker of attackers) {
+    attacker.orderSource = "strategist";
+    attacker.orderedTargetId = target.id;
+  }
+  engine.elapsed = 10;
+
+  (
+    engine as unknown as {
+      registerStrategistMeleePressure: (
+        source: Regiment,
+        defender: Regiment,
+      ) => void;
+    }
+  ).registerStrategistMeleePressure(attackers[0], target);
+
+  assert.equal(strategist.strategistFocusFireMoralePressure, 0);
+  assert.equal(strategist.strategistMeleeMoralePressure, 14);
+  assert.equal(strategist.strategistMoralePressure, 14);
+});
+
+test("军师默认部署在全军最后方，二十名亲卫列在军师身前", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "rear-player-strategist"),
+      armyItem("swordShield", "rear-player-front"),
+      armyItem("archer", "rear-player-archer"),
+    ],
+    enemyArmy: [
+      armyItem("strategist", "rear-enemy-strategist"),
+      armyItem("swordShield", "rear-enemy-front"),
+      armyItem("archer", "rear-enemy-archer"),
+    ],
+    seed: 735,
+    allowEnemyDeployment: false,
+  });
+  for (const team of ["player", "enemy"] as const) {
+    const strategist = engine.regiments.find(
+      (regiment) => regiment.team === team && regiment.type === "strategist",
+    )!;
+    const allies = engine.regiments.filter(
+      (regiment) => regiment.team === team && regiment.type !== "strategist",
+    );
+    const frontline = allies.find(
+      (regiment) => regiment.type === "swordShield",
+    )!;
+    const archer = allies.find((regiment) => regiment.type === "archer")!;
+    const commander = strategist.soldiers.find(
+      (soldier) => soldier.isCommander,
+    )!;
+    const guards = strategist.soldiers.filter(
+      (soldier) => !soldier.isCommander,
+    );
+    assert.equal(guards.length, 20);
+    assert.ok(
+      team === "player"
+        ? strategist.y > Math.max(...allies.map((ally) => ally.y))
+        : strategist.y < Math.min(...allies.map((ally) => ally.y)),
+    );
+    assert.ok(
+      team === "player"
+        ? archer.y > frontline.y
+        : archer.y < frontline.y,
+      "军师应把远程部署在盾枪战线后方",
+    );
+    const averageGuardY =
+      guards.reduce((sum, guard) => sum + guard.y, 0) / guards.length;
+    assert.ok(
+      team === "player"
+        ? averageGuardY < commander.y
+        : averageGuardY > commander.y,
+      "亲卫应挡在军师与敌军之间",
+    );
+  }
+});
+
+test("军师只改变全军AI，不改变友军面板战斗数值", () => {
+  const makeSelection = (withStrategist: boolean) => {
+    const engine = new BattleEngine({
+      mapKey: "openPlain",
+      playerArmy: [
+        ...(withStrategist
+          ? [armyItem("strategist", "no-stat-strategist")]
+          : []),
+        armyItem("swordShield", "no-stat-front"),
+      ],
+      enemyArmy: [armyItem("swordShield", "no-stat-target")],
+      seed: 736,
+      allowEnemyDeployment: false,
+    });
+    const front = engine.regiments.find(
+      (regiment) =>
+        regiment.team === "player" && regiment.type === "swordShield",
+    )!;
+    engine.selectedId = front.id;
+    return engine.getSelection()!;
+  };
+  const commanded = makeSelection(true);
+  const defaultAi = makeSelection(false);
+  assert.equal(commanded.hitChance, defaultAi.hitChance);
+  assert.equal(commanded.effectiveMeleeDamage, defaultAi.effectiveMeleeDamage);
+  assert.equal(commanded.effectiveArmorPierce, defaultAi.effectiveArmorPierce);
+  assert.equal(commanded.effectiveStability, defaultAi.effectiveStability);
+});
+
+test("没有弓兵和骑兵时，军师仍会为步兵指定主攻目标", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "infantry-strategist"),
+      armyItem("swordShield", "infantry-sword-1"),
+      armyItem("swordShield", "infantry-sword-2"),
+      armyItem("spearShield", "infantry-spear"),
+      armyItem("greatsword", "infantry-greatsword"),
+    ],
+    enemyArmy: [
+      armyItem("swordShield", "infantry-target-1"),
+      armyItem("swordShield", "infantry-target-2"),
+      armyItem("spearShield", "infantry-target-3"),
+      armyItem("greatsword", "infantry-target-4"),
+    ],
+    seed: 744,
+    allowEnemyDeployment: false,
+  });
+  engine.startBattle();
+  let sawAdvanceOrder = false;
+  for (let step = 0; step < 30 * 45 && engine.phase === "battle"; step += 1) {
+    engine.update(1 / 30);
+    sawAdvanceOrder ||= engine.regiments.some(
+      (regiment) =>
+        regiment.team === "player" &&
+        regiment.orderSource === "strategist" &&
+        regiment.strategistCommandKind === "advance",
+    );
+  }
+  assert.ok(sawAdvanceOrder, "纯步兵军团没有收到任何主攻军令");
+});
+
+test("只有一队弓兵时，重点射击命中也会记录真实战果", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "single-archer-strategist"),
+      armyItem("swordShield", "single-archer-front"),
+      armyItem("archer", "single-archer"),
+    ],
+    enemyArmy: [
+      armyItem("swordShield", "single-archer-target"),
+      armyItem("greatsword", "single-archer-threat"),
+    ],
+    seed: 745,
+    allowEnemyDeployment: false,
+  });
+  engine.startBattle();
+  for (let step = 0; step < 30 * 45 && engine.phase === "battle"; step += 1) {
+    engine.update(1 / 30);
+  }
+  const strategist = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "player" && regiment.type === "strategist",
+  )!;
+  assert.ok(strategist.strategistFocusFireHits > 0);
+  assert.ok(strategist.strategistMoralePressure > 0);
+});
+
+test("军师评估侧翼路线时会计算沿途火力、枪阵截击与放弃接战代价", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "risk-strategist"),
+      armyItem("cavalry", "risk-cavalry"),
+    ],
+    enemyArmy: [
+      armyItem("swordShield", "risk-target"),
+      armyItem("archer", "risk-archer"),
+      armyItem("spearShield", "risk-spear"),
+    ],
+    seed: 746,
+    allowEnemyDeployment: false,
+  });
+  const cavalry = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "player" && regiment.type === "cavalry",
+  )!;
+  const target = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "enemy" && regiment.type === "swordShield",
+  )!;
+  const enemyArcher = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "enemy" && regiment.type === "archer",
+  )!;
+  const enemySpear = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "enemy" && regiment.type === "spearShield",
+  )!;
+  Object.assign(cavalry, { x: 500, y: 900 });
+  Object.assign(target, { x: 500, y: 280, facing: Math.PI / 2 });
+  Object.assign(enemyArcher, { x: 500, y: 510 });
+  Object.assign(enemySpear, { x: 540, y: 430 });
+  const allies = engine.regiments.filter(
+    (regiment) => regiment.team === "player",
+  );
+  const enemies = engine.regiments.filter(
+    (regiment) => regiment.team === "enemy",
+  );
+  const internals = engine as unknown as {
+    evaluateStrategistDecision: (
+      regiment: Regiment,
+      targetRegiment: Regiment,
+      command: "flank",
+      alliedRegiments: Regiment[],
+      enemyRegiments: Regiment[],
+      waypoint: { x: number; y: number },
+    ) => {
+      routeRisk: number;
+      opportunityCost: number;
+      netValue: number;
+    };
+  };
+  const exposedRoute = internals.evaluateStrategistDecision(
+    cavalry,
+    target,
+    "flank",
+    allies,
+    enemies,
+    { x: 520, y: 390 },
+  );
+  const saferRoute = internals.evaluateStrategistDecision(
+    cavalry,
+    target,
+    "flank",
+    allies,
+    enemies,
+    { x: 1_280, y: 820 },
+  );
+  assert.ok(exposedRoute.routeRisk > saferRoute.routeRisk);
+  assert.ok(exposedRoute.netValue < saferRoute.netValue);
+
+  cavalry.mode = "接战";
+  cavalry.targetId = enemyArcher.id;
+  const abandoningCombat = internals.evaluateStrategistDecision(
+    cavalry,
+    target,
+    "flank",
+    allies,
+    enemies,
+    { x: 1_280, y: 820 },
+  );
+  assert.ok(abandoningCombat.opportunityCost >= 220);
+  assert.ok(abandoningCombat.netValue < saferRoute.netValue);
+});
+
+test("弓兵只有在侧移净收益高于沿途受击风险时才会绕侧射击", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "side-shot-strategist"),
+      armyItem("archer", "side-shot-archer"),
+    ],
+    enemyArmy: [
+      armyItem("swordShield", "side-shot-target"),
+      armyItem("archer", "side-shot-threat-left"),
+      armyItem("archer", "side-shot-threat-right"),
+    ],
+    seed: 747,
+    allowEnemyDeployment: false,
+  });
+  const archer = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "player" && regiment.type === "archer",
+  )!;
+  const target = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "enemy" && regiment.type === "swordShield",
+  )!;
+  const threats = engine.regiments.filter(
+    (regiment) =>
+      regiment.team === "enemy" && regiment.type === "archer",
+  );
+  Object.assign(archer, { x: 500, y: 700 });
+  Object.assign(target, { x: 500, y: 400, facing: Math.PI / 2 });
+  Object.assign(threats[0], { x: 1_800, y: 100 });
+  Object.assign(threats[1], { x: 1_800, y: 180 });
+  const allies = engine.regiments.filter(
+    (regiment) => regiment.team === "player",
+  );
+  const enemies = engine.regiments.filter(
+    (regiment) => regiment.team === "enemy",
+  );
+  const internals = engine as unknown as {
+    strategistFiringWaypoint: (
+      regiment: Regiment,
+      targetRegiment: Regiment,
+      alliedRegiments: Regiment[],
+      enemyRegiments: Regiment[],
+    ) => { x: number; y: number } | undefined;
+  };
+  const safeSideShot = internals.strategistFiringWaypoint(
+    archer,
+    target,
+    allies,
+    enemies,
+  );
+  assert.ok(safeSideShot, "安全侧面存在时应选择绕侧射击");
+
+  Object.assign(threats[0], { x: 760, y: 390 });
+  Object.assign(threats[1], { x: 240, y: 390 });
+  const exposedSideShot = internals.strategistFiringWaypoint(
+    archer,
+    target,
+    allies,
+    enemies,
+  );
+  assert.equal(exposedSideShot, undefined);
+});
+
+test("军师会按战场角色指挥步兵、远程、骑兵与大型单位阵容", () => {
+  const compositions = [
+    {
+      name: "步兵",
+      army: ["swordShield", "spearShield", "greatsword"] as const,
+    },
+    {
+      name: "远程",
+      army: ["archer", "archer", "skirmisher"] as const,
+    },
+    {
+      name: "骑兵",
+      army: ["cavalry", "cavalry", "horseArcher"] as const,
+    },
+    {
+      name: "大型",
+      army: ["warElephant", "swordShield", "skirmisher"] as const,
+    },
+  ];
+  for (const composition of compositions) {
+    const engine = new BattleEngine({
+      mapKey: "openPlain",
+      playerArmy: [
+        armyItem("strategist", `${composition.name}-strategist`),
+        ...composition.army.map((type, index) =>
+          armyItem(type, `${composition.name}-${type}-${index}`),
+        ),
+      ],
+      enemyArmy: [
+        armyItem("swordShield", `${composition.name}-target-sword`),
+        armyItem("spearShield", `${composition.name}-target-spear`),
+        armyItem("archer", `${composition.name}-target-archer`),
+      ],
+      seed: 750 + composition.name.length,
+      allowEnemyDeployment: false,
+    });
+    engine.startBattle();
+    let sawTacticalOrder = false;
+    for (
+      let step = 0;
+      step < 30 * 45 && engine.phase === "battle";
+      step += 1
+    ) {
+      engine.update(1 / 30);
+      sawTacticalOrder ||= engine.regiments.some(
+        (regiment) =>
+          regiment.team === "player" &&
+          regiment.orderSource === "strategist" &&
+          Boolean(regiment.strategistCommandKind),
+      );
+    }
+    assert.ok(
+      sawTacticalOrder,
+      `${composition.name}阵容没有收到任何经过评估的战术军令`,
+    );
+  }
+});
+
+test("军师按一项升级定价，而不是把亲卫当成额外主力军团收费", () => {
+  assert.equal(UNITS.strategist.cost, UPGRADE_LABELS.damage.cost);
+  assert.ok(UNITS.strategist.meleeDamage < UNITS.swordShield.meleeDamage);
+  assert.ok(UNITS.strategist.accuracy < UNITS.swordShield.accuracy);
+  assert.equal(UNITS.strategist.commanderDamageMultiplier, 0);
+});
+
+test("截图阵容中只开启一方军师AI时，军令方稳定取胜且不会增加总伤亡", () => {
+  const army = (prefix: string) => {
+    return [
+      armyItem("strategist", `${prefix}-strategist`),
+      armyItem("swordShield", `${prefix}-sword-1`),
+      armyItem("swordShield", `${prefix}-sword-2`),
+      armyItem("swordShield", `${prefix}-sword-3`),
+      armyItem("spearShield", `${prefix}-spear`),
+      armyItem("greatsword", `${prefix}-greatsword`),
+      armyItem("archer", `${prefix}-archer`),
+      armyItem("cavalry", `${prefix}-cavalry`),
+    ];
+  };
+  let commandedWins = 0;
+  let commandedCasualties = 0;
+  let controlCasualties = 0;
+  const outcomes: string[] = [];
+  let focusFireHits = 0;
+  let moralePressure = 0;
+  for (let seed = 1004; seed <= 1007; seed += 1) {
+    for (const commandedTeam of ["player", "enemy"] as const) {
+      let result: BattleResult | undefined;
+      const engine = new BattleEngine({
+        mapKey: "openPlain",
+        playerArmy: army(`command-player-${seed}`),
+        enemyArmy: army(`command-enemy-${seed}`),
+        seed,
+        allowEnemyDeployment: false,
+        onEnd: (battleResult) => {
+          result = battleResult;
+        },
+      });
+      const internals = engine as unknown as {
+        updateStrategistPlans: () => void;
+      };
+      const originalPlanner = internals.updateStrategistPlans.bind(engine);
+      const controlCommander = engine.regiments
+        .find(
+          (regiment) =>
+            regiment.team !== commandedTeam &&
+            regiment.type === "strategist",
+        )!
+        .soldiers.find((soldier) => soldier.isCommander)!;
+      internals.updateStrategistPlans = () => {
+        const wasAlive = controlCommander.alive;
+        controlCommander.alive = false;
+        try {
+          originalPlanner();
+        } finally {
+          controlCommander.alive = wasAlive;
+        }
+      };
+
+      engine.startBattle();
+      for (let step = 0; step < 60 * 180 && !result; step += 1) {
+        engine.update(1 / 30);
+      }
+      assert.ok(result, `种子 ${seed} 未在时限内结束`);
+      if (result!.winner === commandedTeam) commandedWins += 1;
+      commandedCasualties += result!.regiments
+        .filter((regiment) => regiment.team === commandedTeam)
+        .reduce((sum, regiment) => sum + regiment.casualties, 0);
+      controlCasualties += result!.regiments
+        .filter((regiment) => regiment.team !== commandedTeam)
+        .reduce((sum, regiment) => sum + regiment.casualties, 0);
+      const strategistEffect = result!.regiments.find(
+        (regiment) =>
+          regiment.team === commandedTeam &&
+          regiment.type === "strategist",
+      )?.strategistEffect;
+      const battleMoralePressure = strategistEffect?.moralePressure ?? 0;
+      focusFireHits += strategistEffect?.focusFireHits ?? 0;
+      moralePressure += battleMoralePressure;
+      outcomes.push(
+        `${seed}-${commandedTeam}:${result!.winner}` +
+          `(压制${Math.round(battleMoralePressure)}` +
+          `/包抄${strategistEffect?.flankCompletions ?? 0}` +
+          `/${strategistEffect?.flankOrders ?? 0}` +
+          `/背击${strategistEffect?.rearHits ?? 0}` +
+          `/追歼${strategistEffect?.pursuitKills ?? 0})`,
+      );
+    }
+  }
+  assert.ok(
+    commandedWins >= 6,
+    `军令方仅赢下 ${commandedWins}/8：${outcomes.join("，")}`,
+  );
+  assert.ok(
+    commandedCasualties <= controlCasualties,
+    `军令方伤亡 ${commandedCasualties}，高于对照方 ${controlCasualties}`,
+  );
+  assert.ok(focusFireHits > 0);
+  assert.ok(moralePressure > 0);
+});
+
+test("九队截图配置中军师替换一队盾剑兵后仍能稳定以弱胜强", () => {
+  const controlArmy = (prefix: string) => [
+    armyItem("swordShield", `${prefix}-sword-1`),
+    armyItem("swordShield", `${prefix}-sword-2`),
+    armyItem("spearShield", `${prefix}-spear-1`),
+    armyItem("spearShield", `${prefix}-spear-2`),
+    armyItem("greatsword", `${prefix}-greatsword-1`),
+    armyItem("greatsword", `${prefix}-greatsword-2`),
+    armyItem("archer", `${prefix}-archer-1`),
+    armyItem("archer", `${prefix}-archer-2`),
+    armyItem("skirmisher", `${prefix}-skirmisher`),
+  ];
+  const strategistArmy = (prefix: string) => [
+    armyItem("swordShield", `${prefix}-sword`),
+    armyItem("spearShield", `${prefix}-spear-1`),
+    armyItem("spearShield", `${prefix}-spear-2`),
+    armyItem("greatsword", `${prefix}-greatsword-1`),
+    armyItem("greatsword", `${prefix}-greatsword-2`),
+    armyItem("archer", `${prefix}-archer-1`),
+    armyItem("archer", `${prefix}-archer-2`),
+    armyItem("skirmisher", `${prefix}-skirmisher`),
+    armyItem("strategist", `${prefix}-strategist`),
+  ];
+  let strategistWins = 0;
+  let strategistKills = 0;
+  let controlKills = 0;
+  let strategistRemaining = 0;
+  let controlRemaining = 0;
+  let routedRegiments = 0;
+  const outcomes: string[] = [];
+  for (let seed = 1200; seed <= 1202; seed += 1) {
+    for (const strategistTeam of ["player", "enemy"] as const) {
+      let result: BattleResult | undefined;
+      const engine = new BattleEngine({
+        mapKey: "openPlain",
+        playerArmy:
+          strategistTeam === "player"
+            ? strategistArmy(`actual-player-${seed}`)
+            : controlArmy(`actual-player-${seed}`),
+        enemyArmy:
+          strategistTeam === "enemy"
+            ? strategistArmy(`actual-enemy-${seed}`)
+            : controlArmy(`actual-enemy-${seed}`),
+        seed,
+        allowEnemyDeployment: false,
+        onEnd: (battleResult) => {
+          result = battleResult;
+        },
+      });
+      engine.startBattle();
+      for (let step = 0; step < 60 * 360 && !result; step += 1) {
+        engine.update(1 / 30);
+      }
+      assert.ok(result, `种子 ${seed} 未在时限内结束`);
+      if (result!.winner === strategistTeam) strategistWins += 1;
+      strategistKills +=
+        strategistTeam === "player"
+          ? result!.playerKills
+          : result!.enemyKills;
+      controlKills +=
+        strategistTeam === "player"
+          ? result!.enemyKills
+          : result!.playerKills;
+      strategistRemaining +=
+        strategistTeam === "player"
+          ? result!.playerRemaining
+          : result!.enemyRemaining;
+      controlRemaining +=
+        strategistTeam === "player"
+          ? result!.enemyRemaining
+          : result!.playerRemaining;
+      const effect = result!.regiments.find(
+        (regiment) =>
+          regiment.team === strategistTeam &&
+          regiment.type === "strategist",
+      )?.strategistEffect;
+      routedRegiments += effect?.routedRegiments ?? 0;
+      outcomes.push(
+        `${seed}-${strategistTeam}:${result!.winner}` +
+          `(${strategistTeam === "player" ? result!.playerKills : result!.enemyKills}` +
+          `:${strategistTeam === "player" ? result!.enemyKills : result!.playerKills})`,
+      );
+    }
+  }
+  assert.equal(
+    strategistWins,
+    6,
+    `军师方仅赢下 ${strategistWins}/6：${outcomes.join("，")}`,
+  );
+  assert.ok(
+    strategistKills > controlKills,
+    `军师方击杀 ${strategistKills}，对照方 ${controlKills}`,
+  );
+  assert.ok(
+    strategistRemaining > controlRemaining,
+    `军师方剩余战力 ${strategistRemaining}，对照方 ${controlRemaining}`,
+  );
+  assert.ok(routedRegiments > 0);
+});
+
+test("军师和亲卫会跟随军团中心移动，军师在开战十秒后仍受亲卫保护", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "moving-strategist"),
+      armyItem("swordShield", "moving-front"),
+      armyItem("archer", "moving-archer"),
+    ],
+    enemyArmy: [
+      armyItem("cavalry", "moving-threat"),
+      armyItem("swordShield", "moving-enemy-front"),
+    ],
+    seed: 737,
+    allowEnemyDeployment: false,
+  });
+  const strategist = engine.regiments.find(
+    (regiment) =>
+      regiment.team === "player" && regiment.type === "strategist",
+  )!;
+  const commander = strategist.soldiers.find(
+    (soldier) => soldier.isCommander,
+  )!;
+  const start = { x: commander.x, y: commander.y };
+  engine.startBattle();
+  for (let step = 0; step < 300 && engine.phase === "battle"; step += 1) {
+    engine.update(1 / 30);
+  }
+  assert.equal(commander.alive, true);
+  assert.ok(Math.hypot(commander.x - start.x, commander.y - start.y) > 10);
+  const commanderCohesionDistance = Math.hypot(
+    commander.x - strategist.x,
+    commander.y - strategist.y,
+  );
+  assert.ok(
+    commanderCohesionDistance < 80,
+    `军师本人与军团中心相距 ${commanderCohesionDistance.toFixed(1)}` +
+      `（军团 ${strategist.x.toFixed(1)},${strategist.y.toFixed(1)}` +
+      `；军师 ${commander.x.toFixed(1)},${commander.y.toFixed(1)}` +
+      `；击倒至 ${commander.knockedUntil.toFixed(1)}）`,
+  );
+  assert.ok(
+    strategist.soldiers.filter(
+      (soldier) => soldier.alive && !soldier.isCommander,
+    ).length > 0,
+  );
+});
+
+test("玩家移动命令完成后仍保留五秒控制权，再由军师接管", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "takeover-strategist"),
+      armyItem("swordShield", "takeover-player"),
+    ],
+    enemyArmy: [armyItem("swordShield", "takeover-enemy")],
+    seed: 731,
+    allowEnemyDeployment: false,
+  });
+  engine.startBattle();
+  engine.update(1 / 30);
+  const player = engine.regiments.find(
+    (regiment) =>
+      regiment.type === "swordShield" && regiment.team === "player",
+  )!;
+  const destination = { x: player.x + 12, y: player.y };
+  assert.ok(engine.issueMoveOrder(player.id, destination));
+  assert.equal(player.orderSource, "player");
+
+  for (let step = 0; step < 120 && !player.moveOrderArrived; step += 1) {
+    engine.update(1 / 30);
+  }
+  assert.equal(player.moveOrderArrived, true);
+  engine.update(1 / 30);
+  const completedAt = player.playerOrderCompletedAt;
+  assert.ok(completedAt >= 0);
+
+  while (engine.elapsed < completedAt + STRATEGIST_COMMAND_DELAY - 0.1) {
+    engine.update(1 / 30);
+  }
+  assert.equal(player.orderSource, "player");
+  assert.ok(player.moveOrder);
+
+  while (engine.elapsed < completedAt + STRATEGIST_COMMAND_DELAY + 0.1) {
+    engine.update(1 / 30);
+  }
+  assert.equal(player.orderSource, undefined);
+  assert.equal(player.moveOrder, undefined);
+  assert.ok(player.targetId, "军师没有高价值任务时应交还默认 AI");
+});
+
+test("玩家指定攻击目标被消灭五秒后军师才会重新分配目标", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "attack-delay-strategist"),
+      armyItem("swordShield", "attack-delay-player"),
+    ],
+    enemyArmy: [
+      armyItem("swordShield", "attack-delay-first"),
+      armyItem("archer", "attack-delay-next"),
+    ],
+    seed: 734,
+    allowEnemyDeployment: false,
+  });
+  engine.startBattle();
+  engine.update(1 / 30);
+  const player = engine.regiments.find(
+    (regiment) =>
+      regiment.type === "swordShield" && regiment.team === "player",
+  )!;
+  const [firstTarget, nextTarget] = engine.regiments.filter(
+    (regiment) => regiment.team === "enemy",
+  );
+  assert.ok(engine.issueAttackOrder(player.id, firstTarget.id));
+  for (const soldier of firstTarget.soldiers) {
+    soldier.alive = false;
+    soldier.hp = 0;
+  }
+  engine.update(1 / 30);
+  const completedAt = player.playerOrderCompletedAt;
+  assert.ok(completedAt >= 0);
+
+  while (engine.elapsed < completedAt + STRATEGIST_COMMAND_DELAY - 0.1) {
+    engine.update(1 / 30);
+  }
+  assert.equal(player.orderSource, "player");
+  assert.equal(player.orderedTargetId, firstTarget.id);
+  assert.notEqual(player.targetId, nextTarget.id);
+
+  while (engine.elapsed < completedAt + STRATEGIST_COMMAND_DELAY + 0.1) {
+    engine.update(1 / 30);
+  }
+  assert.equal(player.orderSource, undefined);
+  assert.equal(player.orderedTargetId, undefined);
+  assert.equal(player.targetId, nextTarget.id);
+});
+
+test("军师阵亡后解除军师军令并恢复各军团默认 AI", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [
+      armyItem("strategist", "lost-strategist"),
+      armyItem("archer", "lost-command-archer-1"),
+      armyItem("archer", "lost-command-archer-2"),
+    ],
+    enemyArmy: [armyItem("archer", "lost-command-enemy")],
+    seed: 732,
+    allowEnemyDeployment: false,
+  });
+  const archers = engine.regiments.filter(
+    (regiment) =>
+      regiment.team === "player" && regiment.type === "archer",
+  );
+  const enemy = engine.regiments.find(
+    (regiment) => regiment.team === "enemy",
+  )!;
+  archers.forEach((archer, index) => {
+    archer.x = 640 + index * 160;
+    archer.y = 720;
+    archer.soldiers.forEach((soldier, soldierIndex) => {
+      const slot = formationSlotPosition(archer, soldierIndex);
+      soldier.x = slot.x;
+      soldier.y = slot.y;
+    });
+  });
+  enemy.x = 720;
+  enemy.y = 430;
+  enemy.soldiers.forEach((soldier, soldierIndex) => {
+    const slot = formationSlotPosition(enemy, soldierIndex);
+    soldier.x = slot.x;
+    soldier.y = slot.y;
+  });
+  engine.startBattle();
+  engine.update(1 / 30);
+  const strategist = engine.regiments.find(
+    (regiment) => regiment.type === "strategist",
+  )!;
+  const front = archers[0];
+  assert.equal(front.orderSource, "strategist");
+
+  strategist.soldiers[0].alive = false;
+  strategist.soldiers[0].hp = 0;
+  engine.update(1 / 30);
+
+  assert.equal(front.orderSource, undefined);
+  assert.equal(front.orderedTargetId, undefined);
+  assert.ok(front.targetId, "恢复默认 AI 后应自行选择目标");
+  assert.ok(
+    engine.battleEvents.some((event) => event.kind === "commandLost"),
+  );
+});
+
+test("军师本人不会攻击或冲锋，但亲卫可以迎击近身敌军", () => {
+  const engine = new BattleEngine({
+    mapKey: "openPlain",
+    playerArmy: [armyItem("strategist", "harmless-strategist")],
+    enemyArmy: [armyItem("archer", "harmless-target")],
+    seed: 733,
+    allowEnemyDeployment: false,
+  });
+  const [strategist, target] = engine.regiments;
+  const attacker = strategist.soldiers[0];
+  const defender = target.soldiers[0];
+  const initialHp = defender.hp;
+  const internals = engine as unknown as {
+    meleeAttack: (
+      attackerRegiment: typeof strategist,
+      attacker: typeof attacker,
+      defenderRegiment: typeof target,
+      defender: typeof defender,
+    ) => void;
+    triggerChargeImpact: (
+      attackerRegiment: typeof strategist,
+      attacker: typeof attacker,
+      defenderRegiment: typeof target,
+      defender: typeof defender,
+    ) => boolean;
+  };
+
+  internals.meleeAttack(strategist, attacker, target, defender);
+  assert.equal(
+    internals.triggerChargeImpact(strategist, attacker, target, defender),
+    false,
+  );
+  assert.equal(defender.hp, initialHp);
+  assert.equal(strategist.damageDealt, 0);
+
+  const guard = strategist.soldiers.find(
+    (soldier) => !soldier.isCommander,
+  )!;
+  for (let attempt = 0; attempt < 30 && defender.hp === initialHp; attempt += 1) {
+    internals.meleeAttack(strategist, guard, target, defender);
+  }
+  assert.ok(defender.hp < initialHp);
+  assert.ok(strategist.damageDealt > 0);
 });

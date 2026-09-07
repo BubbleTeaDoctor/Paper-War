@@ -1,10 +1,13 @@
 import {
+  BALLISTA_BOLT_IMPACT_FORCE,
+  BALLISTA_RELOAD_DURATION,
   HORSE_ARCHER_MOVING_ACCURACY_PENALTY,
   MAPS,
   MAP_SCALE,
   SKIRMISHER_JAVELIN_IMPACT_FORCE,
   SKIRMISHER_LARGE_DAMAGE_MULTIPLIER,
   UNITS,
+  WAR_ELEPHANT_TRAMPLE_DAMAGE,
   WAR_DRUM_ACCURACY_BONUS,
   WAR_DRUM_ARMOR_PIERCE_BONUS,
   WAR_DRUM_AURA_RADIUS,
@@ -132,7 +135,18 @@ export type RegimentMode =
   | "推进"
   | "射击"
   | "游击投掷"
+  | "军师指挥"
+  | "侧翼机动"
   | "战鼓支援"
+  | "重装弩矢"
+  | "失去火力"
+  | "待机瞄准"
+  | "弩炮射击"
+  | "套索追猎"
+  | "套索整备"
+  | "套索脱离"
+  | "套索押送"
+  | "套索围杀"
   | "环射"
   | "绕后射击"
   | "接战"
@@ -149,6 +163,43 @@ export type RegimentMode =
 export interface Point {
   x: number;
   y: number;
+}
+
+export const WAR_DRUM_SAFE_DISTANCE = 240;
+export const STRATEGIST_COMMAND_DELAY = 5;
+export const LASSO_CAST_RANGE = 230;
+export const LASSO_BREAK_RANGE = 360;
+export const LASSO_DURATION = 10;
+export const LASSO_COOLDOWN = 5;
+export const LASSO_CAVALRY_TOW_SPEED_MULTIPLIER = 0.65;
+export const LASSO_SUPPORT_RADIUS = 520;
+export const LASSO_DELIVERY_SPEED = 76;
+export const LASSO_EXECUTION_DRAG_SPEED = 44;
+export const LASSO_RETREAT_DISTANCE = 260;
+export const LASSO_RETREAT_DRAG_SPEED = 104;
+export const LASSO_ISOLATION_DISTANCE = 140;
+export const LASSO_MIN_RETREAT_DURATION = 1.25;
+export const LASSO_MAX_RETREAT_DURATION = 2.6;
+const STRATEGIST_PLAN_INTERVAL = 0.75;
+const STRATEGIST_SAFE_DISTANCE = 480;
+
+export type OrderSource = "player" | "strategist";
+export type StrategistCommandKind =
+  | "advance"
+  | "intercept"
+  | "focusFire"
+  | "flank"
+  | "pursuit";
+export type StrategistCommandPhase = "moving" | "executing";
+
+interface StrategistDecisionEvaluation {
+  benefit: number;
+  routeRisk: number;
+  opportunityCost: number;
+  baselineValue: number;
+  netValue: number;
+  travelSeconds: number;
+  reason: string;
 }
 
 export interface Soldier {
@@ -186,6 +237,18 @@ export interface Soldier {
   attackAttempts: number;
   shotsFired: number;
   targetSoldierId?: number;
+  lassoedByRegimentId?: string;
+  lassoedBySoldierId?: number;
+  lassoedUntil: number;
+  lassoTargetSoldierId?: number;
+  lassoPursuitSoldierId?: number;
+  lassoTargetRegimentId?: string;
+  lassoStartedAt: number;
+  lassoCooldownUntil: number;
+  lassoRetreatX?: number;
+  lassoRetreatY?: number;
+  lassoPhase?: "retreat" | "delivery" | "execution";
+  lassoLastTargetSoldierId?: number;
   path: Point[];
   pathTargetX: number;
   pathTargetY: number;
@@ -214,15 +277,73 @@ export interface Regiment {
   orderedTargetId?: string;
   moveOrder?: Point;
   moveOrderArrived: boolean;
+  orderSource?: OrderSource;
+  playerOrderCompletedAt: number;
+  playerFormationControlUntil: number;
   mode: RegimentMode;
   brace: boolean;
   ammo: number;
   shotTimer: number;
+  lassoTargetSoldierId?: number;
+  lassoTargetRegimentId?: string;
+  lassoSupportRegimentId?: string;
+  lassoRetreatX?: number;
+  lassoRetreatY?: number;
+  lassoStartedAt: number;
+  lassoCooldownUntil: number;
+  lassoCaptures: number;
   chargeDistance: number;
   retreatTimer: number;
   kills: number;
   casualties: number;
   damageDealt: number;
+  damageByTarget: Record<string, number>;
+  killsByTarget: Record<string, number>;
+  lossesBySource: Record<string, number>;
+  warDrumCoveredSoldierSeconds: number;
+  warDrumPeakCoveredSoldiers: number;
+  warDrumSupportedRegimentIds: Record<string, boolean>;
+  warDrumStaminaRestored: number;
+  warDrumMoralePreserved: number;
+  warDrumAccuracyHits: number;
+  warDrumAccuracyDamage: number;
+  warDrumAccuracyKills: number;
+  warDrumSupportPoint?: Point;
+  warDrumSupportRecheckAt: number;
+  strategistSafePoint?: Point;
+  strategistSafeRecheckAt: number;
+  strategistOrdersIssued: number;
+  strategistFormationChanges: number;
+  strategistCommandedRegimentIds: Record<string, boolean>;
+  strategistCommandSeconds: number;
+  strategistEstimatedBenefit: number;
+  strategistEstimatedRisk: number;
+  strategistRejectedDecisions: number;
+  strategistLastRejectedReason?: string;
+  strategistCommandText?: string;
+  strategistCommandKind?: StrategistCommandKind;
+  strategistCommandPhase?: StrategistCommandPhase;
+  strategistWaypoint?: Point;
+  strategistCommandStartedAt: number;
+  strategistCommandConfirmedAt: number;
+  strategistDecisionBenefit: number;
+  strategistDecisionRisk: number;
+  strategistDecisionNetValue: number;
+  strategistDecisionReason?: string;
+  strategistRejectedDecisionKey?: string;
+  strategistRejectedDecisionAt: number;
+  strategistFlanksOrdered: number;
+  strategistFlanksCompleted: number;
+  strategistRearHits: number;
+  strategistFocusFireHits: number;
+  strategistMoralePressure: number;
+  strategistFocusFireMoralePressure: number;
+  strategistMeleeMoralePressure: number;
+  strategistRoutedRegiments: number;
+  strategistPursuitOrders: number;
+  strategistPursuitKills: number;
+  strategistSuppressionUntil: number;
+  pendingStrategistTakeover: boolean;
   knockdowns: number;
   chargeImpacts: number;
   speedNow: number;
@@ -230,6 +351,7 @@ export interface Regiment {
   routeLane: number;
   chargeCycles: number;
   heroFrenzy: boolean;
+  frenzyNoticeUntil: number;
   skillActiveUntil: number;
   skillReadyAt: number;
   skillUses: number;
@@ -271,7 +393,10 @@ export interface Projectile {
   armorPierce: number;
   impactForce: number;
   hit: boolean;
-  kind: "arrow" | "javelin";
+  pierceTargetSoldierId?: number;
+  warDrumId?: string;
+  warDrumAccuracyHit: boolean;
+  kind: "arrow" | "javelin" | "bolt";
 }
 
 export interface ImpactEffect {
@@ -288,23 +413,78 @@ export interface ImpactEffect {
 
 export type DamageKind = "melee" | "ranged" | "charge" | "brace";
 
+interface DamageAttribution {
+  warDrumId?: string;
+  warDrumAccuracyHit?: boolean;
+  hitCounted?: boolean;
+}
+
 export interface DamageEffect {
   id: number;
   x: number;
   y: number;
   damage: number;
   kind: DamageKind;
+  sourceTeam?: Team;
+  sourceType?: UnitKey;
+  sourceRegimentId?: string;
+  targetRegimentId: string;
+  hits: number;
+  kills: number;
   ttl: number;
   maxTtl: number;
-  killed: boolean;
 }
 
 export interface BattleNotice {
   id: number;
+  eventId?: number;
   team: Team;
   text: string;
   ttl: number;
   maxTtl: number;
+}
+
+export type BattleEventKind =
+  | "charge"
+  | "chargeHit"
+  | "brace"
+  | "rearShot"
+  | "flank"
+  | "rout"
+  | "rally"
+  | "strategyOrder"
+  | "strategyExecution"
+  | "commandLost";
+
+export interface BattleEvent {
+  id: number;
+  time: number;
+  team: Team;
+  kind: BattleEventKind;
+  headline: string;
+  detail: string;
+  sourceRegimentId?: string;
+  sourceType?: UnitKey;
+  targetRegimentId?: string;
+  targetType?: UnitKey;
+  count: number;
+  damage: number;
+  x: number;
+  y: number;
+}
+
+interface BattleEventInput {
+  kind: BattleEventKind;
+  team: Team;
+  sourceRegiment?: Regiment;
+  targetRegiment?: Regiment;
+  count?: number;
+  damage?: number;
+  x: number;
+  y: number;
+  prominent?: boolean;
+  headline?: string;
+  detail?: string;
 }
 
 export interface SelectionView {
@@ -321,6 +501,7 @@ export interface SelectionView {
   supportCoverage: number;
   targetName: string;
   orderedTarget: boolean;
+  orderSource?: OrderSource;
   commanderAlive: boolean;
   guardCount: number;
   terrainName: string;
@@ -346,7 +527,57 @@ export interface BattleResult {
   duration: number;
   playerKills: number;
   enemyKills: number;
+  events: BattleEvent[];
   regiments: RegimentBattleResult[];
+}
+
+export interface RegimentInteractionResult {
+  regimentId: string;
+  team: Team;
+  type: UnitKey;
+  damage: number;
+  kills: number;
+}
+
+export interface RegimentLossSource {
+  regimentId: string;
+  team: Team;
+  type: UnitKey;
+  kills: number;
+}
+
+export interface WarDrumEffectResult {
+  coveredSoldierSeconds: number;
+  averageCoveredSoldiers: number;
+  peakCoveredSoldiers: number;
+  supportedRegiments: number;
+  staminaRestored: number;
+  moralePreserved: number;
+  rallies: number;
+  accuracyHits: number;
+  accuracyDamage: number;
+  accuracyKills: number;
+}
+
+export interface StrategistEffectResult {
+  ordersIssued: number;
+  formationChanges: number;
+  commandedRegiments: number;
+  commandSeconds: number;
+  estimatedBenefit: number;
+  estimatedRisk: number;
+  rejectedDecisions: number;
+  lastRejectedReason?: string;
+  flankOrders: number;
+  flankCompletions: number;
+  rearHits: number;
+  focusFireHits: number;
+  moralePressure: number;
+  focusFireMoralePressure: number;
+  meleeMoralePressure: number;
+  routedRegiments: number;
+  pursuitOrders: number;
+  pursuitKills: number;
 }
 
 export interface RegimentBattleResult {
@@ -363,6 +594,10 @@ export interface RegimentBattleResult {
   chargeCycles: number;
   attackAttempts: number;
   shotsFired: number;
+  damageTargets: RegimentInteractionResult[];
+  lossSources: RegimentLossSource[];
+  warDrumEffect?: WarDrumEffectResult;
+  strategistEffect?: StrategistEffectResult;
 }
 
 export interface BattleOverview {
@@ -879,13 +1114,18 @@ function baseUnitType(type: UnitKey) {
 function isArcherType(type: UnitKey) {
   return (
     baseUnitType(type) === "archer" ||
+    type === "ballista" ||
     type === "horseArcher" ||
     type === "skirmisher"
   );
 }
 
 function isCavalryType(type: UnitKey) {
-  return baseUnitType(type) === "cavalry" || type === "horseArcher";
+  return (
+    baseUnitType(type) === "cavalry" ||
+    type === "horseArcher" ||
+    type === "lassoCavalry"
+  );
 }
 
 function isShockCavalryType(type: UnitKey) {
@@ -967,6 +1207,7 @@ let projectileSequence = 1;
 let impactSequence = 1;
 let damageSequence = 1;
 let noticeSequence = 1;
+let battleEventSequence = 1;
 
 function formationColumns(
   type: UnitKey,
@@ -1026,9 +1267,10 @@ export function formationSlotPosition(
   const forwardY = Math.sin(regiment.facing);
   const rightX = -forwardY;
   const rightY = forwardX;
+  const guardDirection = regiment.type === "strategist" ? 1 : -1;
   return {
-    x: regiment.x + rightX * lateral - forwardX * depth,
-    y: regiment.y + rightY * lateral - forwardY * depth,
+    x: regiment.x + rightX * lateral + forwardX * depth * guardDirection,
+    y: regiment.y + rightY * lateral + forwardY * depth * guardDirection,
   };
 }
 
@@ -1072,6 +1314,28 @@ function arrangeDeployment(
   team: Team,
 ) {
   const placed: Array<{ x: number; y: number; width: number; height: number }> = [];
+  const strategistLed = regiments.some(
+    (regiment) => regiment.type === "strategist",
+  );
+  const placementOrder = strategistLed
+    ? [...regiments].sort((first, second) => {
+        const roleOrder = (regiment: Regiment) => {
+          const baseType = baseUnitType(regiment.type);
+          if (baseType === "swordShield" || baseType === "spearShield") {
+            return 0;
+          }
+          if (
+            regiment.type === "strategist" ||
+            regiment.type === "warDrum"
+          ) {
+            return 2;
+          }
+          if (isArcherType(regiment.type)) return 3;
+          return 1;
+        };
+        return roleOrder(first) - roleOrder(second);
+      })
+    : regiments;
   const xCandidates = Array.from(
     { length: Math.floor(deployment.width / 10) + 1 },
     (_, index) => deployment.x + index * 10,
@@ -1083,9 +1347,14 @@ function arrangeDeployment(
         ? deployment.y + index * 8
         : deployment.y + deployment.height - index * 8,
   );
-
-  for (const regiment of regiments) {
+  for (const regiment of placementOrder) {
     const radius = UNITS[regiment.type].collisionRadius;
+    const regimentYCandidates =
+      regiment.type === "strategist" ||
+      (strategistLed &&
+        (isArcherType(regiment.type) || regiment.type === "warDrum"))
+        ? [...yCandidates].reverse()
+        : yCandidates;
     let found:
       | {
           x: number;
@@ -1095,7 +1364,7 @@ function arrangeDeployment(
         }
       | undefined;
 
-    for (const y of yCandidates) {
+    for (const y of regimentYCandidates) {
       for (const x of xCandidates) {
         const anchor = { ...regiment, x, y };
         const slots = regiment.soldiers.map((_, index) =>
@@ -1175,14 +1444,72 @@ function createRegiments(
       orderedTargetId: undefined,
       moveOrder: undefined,
       moveOrderArrived: false,
+      orderSource: undefined,
+      playerOrderCompletedAt: -1,
+      playerFormationControlUntil: 0,
       brace: false,
       ammo: (definition.ammo ?? 0) * definition.soldiers,
       shotTimer: 0.4 + index * 0.13,
+      lassoTargetSoldierId: undefined,
+      lassoTargetRegimentId: undefined,
+      lassoSupportRegimentId: undefined,
+      lassoRetreatX: undefined,
+      lassoRetreatY: undefined,
+      lassoStartedAt: -100,
+      lassoCooldownUntil: 0,
+      lassoCaptures: 0,
       chargeDistance: 0,
       retreatTimer: 0,
       kills: 0,
       casualties: 0,
       damageDealt: 0,
+      damageByTarget: {},
+      killsByTarget: {},
+      lossesBySource: {},
+      warDrumCoveredSoldierSeconds: 0,
+      warDrumPeakCoveredSoldiers: 0,
+      warDrumSupportedRegimentIds: {},
+      warDrumStaminaRestored: 0,
+      warDrumMoralePreserved: 0,
+      warDrumAccuracyHits: 0,
+      warDrumAccuracyDamage: 0,
+      warDrumAccuracyKills: 0,
+      warDrumSupportPoint: undefined,
+      warDrumSupportRecheckAt: 0,
+      strategistSafePoint: undefined,
+      strategistSafeRecheckAt: 0,
+      strategistOrdersIssued: 0,
+      strategistFormationChanges: 0,
+      strategistCommandedRegimentIds: {},
+      strategistCommandSeconds: 0,
+      strategistEstimatedBenefit: 0,
+      strategistEstimatedRisk: 0,
+      strategistRejectedDecisions: 0,
+      strategistLastRejectedReason: undefined,
+      strategistCommandText: undefined,
+      strategistCommandKind: undefined,
+      strategistCommandPhase: undefined,
+      strategistWaypoint: undefined,
+      strategistCommandStartedAt: 0,
+      strategistCommandConfirmedAt: -1,
+      strategistDecisionBenefit: 0,
+      strategistDecisionRisk: 0,
+      strategistDecisionNetValue: 0,
+      strategistDecisionReason: undefined,
+      strategistRejectedDecisionKey: undefined,
+      strategistRejectedDecisionAt: -100,
+      strategistFlanksOrdered: 0,
+      strategistFlanksCompleted: 0,
+      strategistRearHits: 0,
+      strategistFocusFireHits: 0,
+      strategistMoralePressure: 0,
+      strategistFocusFireMoralePressure: 0,
+      strategistMeleeMoralePressure: 0,
+      strategistRoutedRegiments: 0,
+      strategistPursuitOrders: 0,
+      strategistPursuitKills: 0,
+      strategistSuppressionUntil: 0,
+      pendingStrategistTakeover: false,
       knockdowns: 0,
       chargeImpacts: 0,
       speedNow: 0,
@@ -1190,6 +1517,7 @@ function createRegiments(
       routeLane: 790 * MAP_SCALE,
       chargeCycles: 0,
       heroFrenzy: false,
+      frenzyNoticeUntil: 0,
       skillActiveUntil: 0,
       skillReadyAt: 0,
       skillUses: 0,
@@ -1263,6 +1591,18 @@ function createRegiments(
           isCommander,
           attackAttempts: 0,
           shotsFired: 0,
+          lassoedByRegimentId: undefined,
+          lassoedBySoldierId: undefined,
+          lassoedUntil: 0,
+          lassoTargetSoldierId: undefined,
+          lassoPursuitSoldierId: undefined,
+          lassoTargetRegimentId: undefined,
+          lassoStartedAt: -100,
+          lassoCooldownUntil: 0,
+          lassoRetreatX: undefined,
+          lassoRetreatY: undefined,
+          lassoPhase: undefined,
+          lassoLastTargetSoldierId: undefined,
           path: [],
           pathTargetX: slot.x,
           pathTargetY: slot.y,
@@ -1288,6 +1628,7 @@ export class BattleEngine {
   readonly impacts: ImpactEffect[] = [];
   readonly damageEffects: DamageEffect[] = [];
   readonly notices: BattleNotice[] = [];
+  readonly battleEvents: BattleEvent[] = [];
   readonly options: EngineOptions;
   phase: BattlePhase = "deployment";
   elapsed = 0;
@@ -1301,6 +1642,25 @@ export class BattleEngine {
   private accumulator = 0;
   private stepSequence: number;
   private ended = false;
+  private elephantTrampleContacts = new Set<string>();
+  private warDrumCoverageAccumulator = 0;
+  private strategistPlanAt: Record<Team, number> = {
+    player: 0,
+    enemy: 0,
+  };
+  private strategistObjective: Record<
+    Team,
+    { targetId?: string; until: number }
+  > = {
+    player: { until: 0 },
+    enemy: { until: 0 },
+  };
+  private strategistFormationLockUntil: Record<string, number> = {};
+  private strategistPressureAt: Record<string, number> = {};
+  private strategistWasActive: Record<Team, boolean> = {
+    player: false,
+    enemy: false,
+  };
 
   constructor(options: EngineOptions) {
     this.options = options;
@@ -1346,6 +1706,124 @@ export class BattleEngine {
     for (const regiment of this.regiments) regiment.mode = "推进";
   }
 
+  private formatBattleEvent(event: BattleEvent) {
+    const sourceName = event.sourceType ? UNITS[event.sourceType].name : "";
+    const targetName = event.targetType ? UNITS[event.targetType].name : "";
+    const count = Math.max(1, event.count);
+    const headline =
+      event.kind === "charge"
+        ? `${sourceName}：冲锋击倒 ×${count}`
+        : event.kind === "chargeHit"
+          ? `${sourceName}：冲锋命中 ×${count}`
+        : event.kind === "brace"
+          ? `${sourceName}：枪阵反击 ×${count}`
+          : event.kind === "rearShot"
+            ? `${sourceName}：背后射击 ×${count}`
+            : event.kind === "flank"
+              ? `${sourceName}：侧后突袭 ×${count}`
+                : event.kind === "rout"
+                  ? `${sourceName}：军团溃逃`
+                  : event.kind === "strategyOrder"
+                    ? "军师令：全军协同"
+                    : event.kind === "strategyExecution"
+                      ? "军令落实：战术机动完成"
+                : event.kind === "commandLost"
+                  ? "军师阵亡 · 全军失去统筹"
+                  : `战鼓重整！${targetName}恢复 30% 士气`;
+    const interaction =
+      sourceName && targetName ? `${sourceName} → ${targetName}` : sourceName || targetName;
+    const detail =
+      event.kind === "rally"
+        ? `${sourceName}及时救回${targetName}，获得 8 秒重整保护`
+        : event.kind === "strategyOrder"
+          ? "军师正在重新分配目标与阵型"
+        : event.kind === "strategyExecution"
+          ? "受令军团已抵达战术位置并转入攻击"
+        : event.kind === "commandLost"
+          ? "军师指令全部解除，各军团恢复默认 AI"
+        : event.kind === "rout"
+          ? `${sourceName}士气归零，正在脱离战场`
+          : `${interaction}${event.damage > 0 ? ` · 造成 ${Math.round(event.damage)} 伤害` : ""}`;
+    event.headline = headline;
+    event.detail = detail;
+  }
+
+  private recordBattleEvent(input: BattleEventInput) {
+    const mergeWindow =
+      input.kind === "rout" ||
+      input.kind === "rally" ||
+      input.kind === "strategyOrder" ||
+      input.kind === "strategyExecution" ||
+      input.kind === "commandLost"
+        ? 0
+        : 0.9;
+    const existing =
+      mergeWindow > 0
+        ? [...this.battleEvents]
+            .reverse()
+            .find(
+              (event) =>
+                event.kind === input.kind &&
+                event.sourceRegimentId === input.sourceRegiment?.id &&
+                event.targetRegimentId === input.targetRegiment?.id &&
+                this.elapsed - event.time <= mergeWindow,
+            )
+        : undefined;
+    const event =
+      existing ??
+      ({
+        id: battleEventSequence++,
+        time: this.elapsed,
+        team: input.team,
+        kind: input.kind,
+        headline: "",
+        detail: "",
+        sourceRegimentId: input.sourceRegiment?.id,
+        sourceType: input.sourceRegiment?.type,
+        targetRegimentId: input.targetRegiment?.id,
+        targetType: input.targetRegiment?.type,
+        count: 0,
+        damage: 0,
+        x: input.x,
+        y: input.y,
+      } satisfies BattleEvent);
+    event.time = this.elapsed;
+    event.count += input.count ?? 1;
+    event.damage += input.damage ?? 0;
+    event.x = input.x;
+    event.y = input.y;
+    this.formatBattleEvent(event);
+    if (input.headline) event.headline = input.headline;
+    if (input.detail) event.detail = input.detail;
+    if (!existing) {
+      this.battleEvents.push(event);
+      if (this.battleEvents.length > 160) this.battleEvents.shift();
+    }
+    if (input.prominent) {
+      const existingNotice = this.notices.find(
+        (notice) => notice.eventId === event.id,
+      );
+      if (existingNotice) {
+        existingNotice.text = event.headline;
+        existingNotice.ttl = existingNotice.maxTtl;
+      } else {
+        this.notices.push({
+          id: noticeSequence++,
+          eventId: event.id,
+          team: event.team,
+          text: event.headline,
+          ttl: 3.2,
+          maxTtl: 3.2,
+        });
+      }
+    }
+    return event;
+  }
+
+  getBattleEvents() {
+    return this.battleEvents.slice(-10).map((event) => ({ ...event }));
+  }
+
   update(deltaSeconds: number) {
     if (this.paused || this.phase !== "battle" || this.ended) return;
     this.accumulator += Math.min(deltaSeconds, 0.05) * this.speed;
@@ -1381,6 +1859,8 @@ export class BattleEngine {
       soldier.hitPulse = Math.max(0, soldier.hitPulse - dt * 2.6);
       this.updateKnockdown(soldier, dt);
     }
+    this.updateStrategistAuthority(dt);
+    this.updateStrategistPlans();
     const updateOrder =
       this.stepSequence % 2 === 0
         ? this.regiments
@@ -1389,9 +1869,11 @@ export class BattleEngine {
     for (const regiment of updateOrder) {
       this.updateRegiment(regiment, dt);
     }
+    this.updateWarDrumCoverage(dt);
     for (const regiment of this.regiments) {
       this.updateStamina(regiment, dt);
     }
+    this.resolveElephantTrampleContacts();
     this.resolveChargeContacts();
     this.resolveSoldierCollisions();
     for (const regiment of this.regiments) {
@@ -1403,18 +1885,22 @@ export class BattleEngine {
   }
 
   private updateStamina(regiment: Regiment, dt: number) {
+    const restingCavalry =
+      isCavalryType(regiment.type) &&
+      regiment.mode === "重整" &&
+      regiment.speedNow <= 1;
     for (const soldier of this.survivingSoldiers(regiment)) {
       const speed = Math.hypot(soldier.velocityX, soldier.velocityY);
       const recentlyFought = this.elapsed - soldier.lastAttackAt < 1.4;
-      const warDrumSupported = this.hasWarDrumSupport(regiment, soldier);
-      if (speed > 8) {
+      const supportingDrum = this.supportingWarDrum(regiment, soldier);
+      if (speed > 8 && !restingCavalry) {
         const movementDrain = isCavalryType(regiment.type) ? 3.1 : 2.35;
         soldier.stamina = Math.max(
           0,
           soldier.stamina -
             movementDrain * STAMINA_DRAIN_MULTIPLIER * dt,
         );
-      } else if (recentlyFought) {
+      } else if (recentlyFought && !restingCavalry) {
         soldier.stamina = Math.max(
           0,
           soldier.stamina - 1.1 * STAMINA_DRAIN_MULTIPLIER * dt,
@@ -1427,20 +1913,35 @@ export class BattleEngine {
           : isHeroType(regiment.type)
             ? 6.2
             : 5.1;
+        const baseRecovery =
+          recovery * STAMINA_RECOVERY_MULTIPLIER * dt;
+        const baselineStamina = Math.min(
+          soldier.maxStamina,
+          soldier.stamina + baseRecovery,
+        );
         soldier.stamina = Math.min(
           soldier.maxStamina,
           soldier.stamina +
-            recovery *
-              STAMINA_RECOVERY_MULTIPLIER *
-              this.warDrumStaminaRecoveryMultiplier(regiment, soldier) *
-              dt,
+            baseRecovery *
+              (supportingDrum
+                ? WAR_DRUM_STAMINA_RECOVERY_MULTIPLIER
+                : 1),
         );
+        if (supportingDrum) {
+          supportingDrum.warDrumStaminaRestored += Math.max(
+            0,
+            soldier.stamina - baselineStamina,
+          );
+        }
       }
-      if (warDrumSupported) {
+      if (supportingDrum) {
+        const staminaBeforeAura = soldier.stamina;
         soldier.stamina = Math.min(
           soldier.maxStamina,
           soldier.stamina + WAR_DRUM_STAMINA_REGEN_PER_SECOND * dt,
         );
+        supportingDrum.warDrumStaminaRestored +=
+          soldier.stamina - staminaBeforeAura;
       }
       if (!hasChargeStamina(soldier)) {
         soldier.movingTime = 0;
@@ -1524,18 +2025,1339 @@ export class BattleEngine {
     );
   }
 
-  hasWarDrumSupport(regiment: Regiment, soldier?: Soldier) {
-    const recipients = soldier ? [soldier] : this.livingSoldiers(regiment);
-    return this.activeWarDrums(regiment.team).some(
+  private activeStrategist(team: Team) {
+    return this.regiments.find(
       (candidate) =>
-        candidate.id !== regiment.id &&
-        recipients.some(
-          (recipient) =>
-            recipient.alive &&
-            !recipient.routed &&
-            distance(candidate, recipient) <= WAR_DRUM_AURA_RADIUS,
+        candidate.type === "strategist" &&
+        candidate.team === team &&
+        !candidate.withdrawn &&
+        candidate.soldiers.some(
+          (soldier) => soldier.isCommander && soldier.alive,
         ),
     );
+  }
+
+  private clearStrategistCommand(regiment: Regiment) {
+    regiment.strategistCommandText = undefined;
+    regiment.strategistCommandKind = undefined;
+    regiment.strategistCommandPhase = undefined;
+    regiment.strategistWaypoint = undefined;
+    regiment.strategistCommandStartedAt = 0;
+    regiment.strategistCommandConfirmedAt = -1;
+    regiment.strategistDecisionBenefit = 0;
+    regiment.strategistDecisionRisk = 0;
+    regiment.strategistDecisionNetValue = 0;
+    regiment.strategistDecisionReason = undefined;
+  }
+
+  private clearStrategistOrders(team: Team) {
+    for (const regiment of this.regiments) {
+      if (regiment.team !== team) continue;
+      if (regiment.orderSource === "strategist") {
+        regiment.orderedTargetId = undefined;
+        regiment.targetId = undefined;
+        regiment.moveOrder = undefined;
+        regiment.moveOrderArrived = false;
+        regiment.orderSource = undefined;
+        this.clearStrategistCommand(regiment);
+      }
+      if (regiment.orderSource === "player") {
+        regiment.playerOrderCompletedAt = -1;
+      }
+      regiment.pendingStrategistTakeover = false;
+    }
+  }
+
+  private updateStrategistAuthority(dt: number) {
+    for (const team of ["player", "enemy"] as const) {
+      const strategist = this.activeStrategist(team);
+      if (!strategist) {
+        if (this.strategistWasActive[team]) {
+          const lostStrategist = this.regiments.find(
+            (candidate) =>
+              candidate.type === "strategist" && candidate.team === team,
+          );
+          if (lostStrategist) {
+            this.recordBattleEvent({
+              kind: "commandLost",
+              team,
+              sourceRegiment: lostStrategist,
+              x: lostStrategist.x,
+              y: lostStrategist.y,
+              prominent: true,
+            });
+          }
+          this.clearStrategistOrders(team);
+        }
+        this.strategistWasActive[team] = false;
+        continue;
+      }
+
+      this.strategistWasActive[team] = true;
+      strategist.strategistCommandSeconds += dt;
+      if (team !== "player") continue;
+
+      for (const regiment of this.regiments) {
+        if (regiment.team !== "player" || regiment.orderSource !== "player") {
+          continue;
+        }
+        if (regiment.moveOrder) {
+          if (
+            regiment.moveOrderArrived &&
+            regiment.playerOrderCompletedAt < 0
+          ) {
+            regiment.playerOrderCompletedAt = this.elapsed;
+          }
+        } else if (regiment.orderedTargetId) {
+          const targetAlive = this.regiments.some(
+            (candidate) =>
+              candidate.id === regiment.orderedTargetId &&
+              this.survivingSoldiers(candidate).length > 0,
+          );
+          if (!targetAlive && regiment.playerOrderCompletedAt < 0) {
+            regiment.playerOrderCompletedAt = this.elapsed;
+          }
+        }
+
+        if (
+          regiment.playerOrderCompletedAt < 0 ||
+          this.elapsed - regiment.playerOrderCompletedAt <
+            STRATEGIST_COMMAND_DELAY
+        ) {
+          continue;
+        }
+        regiment.moveOrder = undefined;
+        regiment.moveOrderArrived = false;
+        regiment.orderedTargetId = undefined;
+        regiment.targetId = undefined;
+        regiment.orderSource = undefined;
+        this.clearStrategistCommand(regiment);
+        regiment.playerOrderCompletedAt = -1;
+        regiment.pendingStrategistTakeover = true;
+        this.strategistPlanAt.player = this.elapsed;
+      }
+    }
+  }
+
+  private strategistFormationFor(
+    regiment: Regiment,
+    enemies: Regiment[],
+  ): FormationKey {
+    const baseType = baseUnitType(regiment.type);
+    if (isCavalryType(regiment.type)) {
+      return enemies.some((enemy) => isCavalryType(enemy.type))
+        ? "line"
+        : "wedge";
+    }
+    if (baseType === "spearShield") {
+      const largeThreatDistance = enemies
+        .filter((enemy) => isLargeType(enemy.type))
+        .reduce(
+          (nearest, enemy) =>
+            Math.min(nearest, this.regimentDistance(regiment, enemy)),
+          Number.POSITIVE_INFINITY,
+        );
+      if (
+        regiment.formation === "square" &&
+        largeThreatDistance < 500
+      ) {
+        return "square";
+      }
+      return largeThreatDistance < 320
+        ? "square"
+        : "line";
+    }
+    if (baseType === "swordShield") {
+      const largeThreatDistance = enemies
+        .filter((enemy) => isLargeType(enemy.type))
+        .reduce(
+          (nearest, enemy) =>
+            Math.min(nearest, this.regimentDistance(regiment, enemy)),
+          Number.POSITIVE_INFINITY,
+        );
+      if (
+        regiment.formation === "shieldWall" &&
+        largeThreatDistance < 470
+      ) {
+        return "shieldWall";
+      }
+      return largeThreatDistance < 300
+        ? "shieldWall"
+        : "line";
+    }
+    if (isArcherType(regiment.type)) {
+      const largeThreatDistance = enemies
+        .filter((enemy) => isLargeType(enemy.type))
+        .reduce(
+          (nearest, enemy) =>
+            Math.min(nearest, this.regimentDistance(regiment, enemy)),
+          Number.POSITIVE_INFINITY,
+        );
+      if (largeThreatDistance < 650) return "line";
+      const archerThreatDistance = enemies
+        .filter((enemy) => isArcherType(enemy.type))
+        .reduce(
+          (nearest, enemy) =>
+            Math.min(nearest, this.regimentDistance(regiment, enemy)),
+          Number.POSITIVE_INFINITY,
+        );
+      if (
+        regiment.formation === "loose" &&
+        archerThreatDistance < 680
+      ) {
+        return "loose";
+      }
+      return archerThreatDistance < 520 ? "loose" : "line";
+    }
+    return "line";
+  }
+
+  private applyStrategistFormation(
+    strategist: Regiment,
+    regiment: Regiment,
+    formation: FormationKey,
+  ) {
+    const formationInterruptsCombat =
+      regiment.mode === "接战" ||
+      regiment.mode === "枪阵" ||
+      regiment.mode === "凿穿" ||
+      regiment.mode === "追击" ||
+      regiment.mode === "侧翼机动" ||
+      regiment.mode === "射击";
+    if (
+      regiment.formation === formation ||
+      formationInterruptsCombat ||
+      this.elapsed < (this.strategistFormationLockUntil[regiment.id] ?? 0) ||
+      !formationAllowed(regiment.type, formation)
+    ) {
+      return false;
+    }
+    regiment.formation = formation;
+    regiment.columns = formationColumns(
+      regiment.type,
+      regiment.soldiers.length,
+      formation,
+    );
+    regiment.path = [];
+    for (const soldier of this.survivingSoldiers(regiment)) {
+      soldier.path = [];
+      soldier.stuckTime = 0;
+    }
+    this.strategistFormationLockUntil[regiment.id] = this.elapsed + 12;
+    strategist.strategistFormationChanges += 1;
+    return true;
+  }
+
+  private evaluateStrategistFormation(
+    regiment: Regiment,
+    formation: FormationKey,
+    enemies: Regiment[],
+  ) {
+    const nearestEnemy = enemies.reduce(
+      (nearest, enemy) =>
+        Math.min(nearest, this.regimentDistance(regiment, enemy)),
+      Number.POSITIVE_INFINITY,
+    );
+    const nearestLarge = enemies
+      .filter((enemy) => isLargeType(enemy.type))
+      .reduce(
+        (nearest, enemy) =>
+          Math.min(nearest, this.regimentDistance(regiment, enemy)),
+        Number.POSITIVE_INFINITY,
+      );
+    const nearestRanged = enemies
+      .filter((enemy) => isArcherType(enemy.type))
+      .reduce(
+        (nearest, enemy) =>
+          Math.min(nearest, this.regimentDistance(regiment, enemy)),
+        Number.POSITIVE_INFINITY,
+      );
+    let benefit = 0;
+    if (formation === "square") {
+      benefit = nearestLarge < 340 ? 190 : 20;
+    } else if (formation === "shieldWall") {
+      benefit = nearestLarge < 320 ? 155 : nearestRanged < 520 ? 105 : 20;
+    } else if (formation === "loose") {
+      benefit = nearestRanged < 560 ? 135 : 20;
+    } else if (formation === "wedge") {
+      benefit =
+        nearestLarge === Number.POSITIVE_INFINITY || nearestLarge > 520
+          ? 115
+          : 35;
+    } else {
+      benefit =
+        (regiment.formation === "square" ||
+          regiment.formation === "shieldWall") &&
+        nearestLarge > 500
+          ? 95
+          : regiment.formation === "loose" && nearestRanged > 680
+            ? 65
+            : 30;
+    }
+    let risk = 28;
+    if (nearestEnemy < 230) risk += 140;
+    if (formation === "loose" && nearestLarge < 480) risk += 130;
+    if (
+      formation === "wedge" &&
+      enemies.some(
+        (enemy) =>
+          baseUnitType(enemy.type) === "spearShield" &&
+          this.regimentDistance(regiment, enemy) < 430,
+      )
+    ) {
+      risk += 150;
+    }
+    return {
+      benefit,
+      risk,
+      netValue: benefit - risk,
+      reason: `换阵收益${Math.round(benefit)} / 风险${Math.round(risk)}`,
+    };
+  }
+
+  private strategistCommandTextFor(
+    regiment: Regiment,
+    target: Regiment,
+    command: StrategistCommandKind,
+    phase: StrategistCommandPhase,
+  ) {
+    const formationName =
+      FORMATION_OPTIONS.find((option) => option.key === regiment.formation)
+        ?.name ?? regiment.formation;
+    const targetName = UNITS[target.type].name;
+    let commandText: string;
+    if (command === "flank") {
+      commandText = phase === "moving"
+        ? `等待正面缠住 · 迂回${targetName}侧后`
+        : `夹击窗口成立 · 从背后突击${targetName}`;
+    } else if (command === "intercept") {
+      commandText = `保护后排 · ${formationName}截击${targetName}`;
+    } else if (command === "focusFire") {
+      const walkingArchers = this.activeRegiments(regiment.team).filter(
+        (ally) =>
+          isArcherType(ally.type) &&
+          !isCavalryType(ally.type) &&
+          this.livingSoldiers(ally).length > 0,
+      ).length;
+      commandText =
+        phase === "moving"
+          ? `评估侧射路线 · 移动至${targetName}侧面`
+          : walkingArchers >= 2
+          ? `抓住暴露目标 · 集中射击${targetName}`
+          : `标记重点目标 · 射击${targetName}`;
+    } else if (command === "pursuit") {
+      commandText = `封锁退路 · 追歼${targetName}`;
+    } else {
+      commandText = `主攻目标 · 正面牵制${targetName}`;
+    }
+    return regiment.strategistDecisionReason
+      ? `${commandText} · ${regiment.strategistDecisionReason}`
+      : commandText;
+  }
+
+  private strategistFlankWaypoint(
+    regiment: Regiment,
+    target: Regiment,
+    enemies = this.activeRegiments(
+      regiment.team === "player" ? "enemy" : "player",
+    ),
+  ) {
+    const forwardX = Math.cos(target.facing);
+    const forwardY = Math.sin(target.facing);
+    const rightX = -forwardY;
+    const rightY = forwardX;
+    const preferredSide = regiment.orbitDirection >= 0 ? 1 : -1;
+    let best:
+      | {
+          point: Point;
+          score: number;
+        }
+      | undefined;
+    for (const side of [preferredSide, -preferredSide]) {
+      const point = this.nearestWalkableOrderPoint(regiment, {
+        x: target.x - forwardX * 140 + rightX * 70 * side,
+        y: target.y - forwardY * 140 + rightY * 70 * side,
+      });
+      if (!point) continue;
+      const antiCavalryDistance = enemies
+        .filter((enemy) => baseUnitType(enemy.type) === "spearShield")
+        .reduce(
+          (nearest, enemy) => Math.min(nearest, distance(enemy, point)),
+          Number.POSITIVE_INFINITY,
+        );
+      const enemyCavalryDistance = enemies
+        .filter((enemy) => isCavalryType(enemy.type))
+        .reduce(
+          (nearest, enemy) => Math.min(nearest, distance(enemy, point)),
+          Number.POSITIVE_INFINITY,
+        );
+      if (
+        isCavalryType(regiment.type) &&
+        (antiCavalryDistance < 250 || enemyCavalryDistance < 170)
+      ) {
+        continue;
+      }
+      const score =
+        distance(regiment, point) -
+        Math.min(antiCavalryDistance, 420) * 0.24 -
+        Math.min(enemyCavalryDistance, 320) * 0.18;
+      if (!best || score < best.score) best = { point, score };
+    }
+    return best?.point;
+  }
+
+  private strategistFlankTargetFor(
+    regiment: Regiment,
+    enemies: Regiment[],
+    allies: Regiment[],
+  ) {
+    const footFlanker = baseUnitType(regiment.type) === "greatsword";
+    if (
+      (!isCavalryType(regiment.type) && !footFlanker) ||
+      regiment.mode === "接战" ||
+      regiment.mode === "凿穿" ||
+      regiment.mode === "追击"
+    ) {
+      return undefined;
+    }
+    let best:
+      | {
+          target: Regiment;
+          waypoint: Point;
+          score: number;
+        }
+      | undefined;
+    for (const target of enemies) {
+      if (
+        (isCavalryType(regiment.type) &&
+          baseUnitType(target.type) === "spearShield") ||
+        isCavalryType(target.type)
+      ) {
+        continue;
+      }
+      const pinningAlly = allies.find((ally) => {
+        if (
+          ally.id === regiment.id ||
+          isCavalryType(ally.type) ||
+          isArcherType(ally.type) ||
+          ally.type === "strategist" ||
+          ally.type === "warDrum"
+        ) {
+          return false;
+        }
+        const facingDifference = Math.abs(
+          normalizeAngle(angleTo(target, ally) - target.facing),
+        );
+        return (
+          this.regimentDistance(ally, target) < 175 &&
+          facingDifference < Math.PI / 2 &&
+          (ally.mode === "接战" ||
+            ally.mode === "追击" ||
+            target.mode === "接战")
+        );
+      });
+      if (!pinningAlly) continue;
+      const waypoint = this.strategistFlankWaypoint(
+        regiment,
+        target,
+        enemies,
+      );
+      if (!waypoint) continue;
+      const flankTravelDistance = distance(regiment, waypoint);
+      if (
+        flankTravelDistance >
+        (footFlanker ? 180 : 240)
+      ) {
+        continue;
+      }
+      const typePriority =
+        target.type === "strategist" || target.type === "warDrum"
+          ? 260
+          : footFlanker && UNITS[target.type].shield > 0
+            ? 230
+          : UNITS[target.type].shield > 0
+            ? 180
+            : target.type === "greatsword"
+              ? 130
+              : 70;
+      const score =
+        distance(regiment, waypoint) -
+        typePriority -
+        (1 - this.livingSoldiers(target).length / target.soldiers.length) *
+          90;
+      if (!best || score < best.score) {
+        best = { target, waypoint, score };
+      }
+    }
+    return best;
+  }
+
+  private strategistFocusTargetFor(
+    archers: Regiment[],
+    enemies: Regiment[],
+  ) {
+    if (!archers.length) return undefined;
+    let best: Regiment | undefined;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const enemy of enemies) {
+      const readyArchers = archers.filter((archer) => {
+        const nearestThreat = enemies.reduce(
+          (nearest, candidate) =>
+            Math.min(nearest, this.regimentDistance(archer, candidate)),
+          Number.POSITIVE_INFINITY,
+        );
+        const dangerDistance = enemies.some(
+          (candidate) =>
+            isCavalryType(candidate.type) &&
+            this.regimentDistance(archer, candidate) <= 310,
+        )
+          ? 310
+          : 215;
+        return (
+          nearestThreat > dangerDistance &&
+          this.regimentDistance(archer, enemy) <=
+            this.effectiveRange(archer) + 35 &&
+          this.hasLineOfSight(archer, enemy)
+        );
+      });
+      if (readyArchers.length < Math.min(2, archers.length)) continue;
+      const averageDistance =
+        readyArchers.reduce(
+          (sum, archer) => sum + this.regimentDistance(archer, enemy),
+          0,
+        ) / readyArchers.length;
+      const priority =
+        isArcherType(enemy.type) && !isCavalryType(enemy.type)
+          ? 260
+          : enemy.type === "greatsword"
+            ? 220
+            : isLargeType(enemy.type)
+              ? 120
+            : enemy.type === "strategist" || enemy.type === "warDrum"
+              ? 180
+              : UNITS[enemy.type].shield === 0
+                ? 90
+                : 0;
+      const score =
+        averageDistance +
+        UNITS[enemy.type].shield * 2.2 -
+        priority -
+        (enemy.item.upgrades.damage ?? 0) * 110 +
+        (this.livingSoldiers(enemy).length / enemy.soldiers.length) * 80;
+      if (score < bestScore) {
+        best = enemy;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  private strategistMainTargetFor(
+    team: Team,
+    allies: Regiment[],
+    enemies: Regiment[],
+  ) {
+    const frontline = allies.filter(
+      (ally) =>
+        !isArcherType(ally.type) &&
+        !isCavalryType(ally.type) &&
+        ally.type !== "strategist" &&
+        ally.type !== "warDrum",
+    );
+    const assaultUnits = frontline.length
+      ? frontline
+      : allies.filter(
+          (ally) =>
+            isCavalryType(ally.type) &&
+            ally.type !== "strategist" &&
+            ally.type !== "warDrum",
+        );
+    if (!assaultUnits.length || !enemies.length) return undefined;
+    const objective = this.strategistObjective[team];
+    const retained =
+      this.elapsed < objective.until
+        ? enemies.find((enemy) => enemy.id === objective.targetId)
+        : undefined;
+    if (retained) return retained;
+
+    let best: Regiment | undefined;
+    let bestScore = Number.POSITIVE_INFINITY;
+    const nearestReachableEnemy = Math.min(
+      ...enemies.map((enemy) =>
+        Math.min(
+          ...assaultUnits.map((ally) => this.regimentDistance(ally, enemy)),
+        ),
+      ),
+    );
+    for (const enemy of enemies) {
+      const distances = assaultUnits.map((ally) =>
+        this.regimentDistance(ally, enemy),
+      );
+      const nearestDistance = Math.min(...distances);
+      if (
+        nearestDistance > 620 ||
+        nearestDistance > nearestReachableEnemy + 140
+      ) {
+        continue;
+      }
+      const pinningAllies = distances.filter(
+        (allyDistance) => allyDistance < 190,
+      ).length;
+      const nearbyEnemySupport = enemies.filter(
+        (candidate) =>
+          candidate.id !== enemy.id &&
+          this.regimentDistance(candidate, enemy) < 260,
+      ).length;
+      const remainingRatio =
+        this.livingSoldiers(enemy).length /
+        Math.max(1, enemy.soldiers.length);
+      const targetPriority =
+        enemy.type === "strategist" || enemy.type === "warDrum"
+          ? 80
+          : enemy.type === "greatsword"
+            ? 90
+            : 0;
+      const antiCavalryPenalty =
+        frontline.length === 0 &&
+        baseUnitType(enemy.type) === "spearShield"
+          ? 260
+          : 0;
+      const score =
+        nearestDistance +
+        nearbyEnemySupport * 75 +
+        remainingRatio * 100 -
+        pinningAllies * 130 -
+        UNITS[enemy.type].cost * 0.08 -
+        targetPriority +
+        antiCavalryPenalty;
+      if (score < bestScore) {
+        best = enemy;
+        bestScore = score;
+      }
+    }
+    this.strategistObjective[team] = {
+      targetId: best?.id,
+      until: best ? this.elapsed + 10 : this.elapsed + 1.5,
+    };
+    return best;
+  }
+
+  private evaluateStrategistDecision(
+    regiment: Regiment,
+    target: Regiment,
+    command: StrategistCommandKind,
+    allies: Regiment[],
+    enemies: Regiment[],
+    waypoint?: Point,
+  ): StrategistDecisionEvaluation {
+    const stats = regimentStats(regiment);
+    const definition = UNITS[regiment.type];
+    const targetDefinition = UNITS[target.type];
+    const targetDistance = this.regimentDistance(regiment, target);
+    let destination: Point = waypoint ?? target;
+    if (command === "focusFire" && !waypoint) {
+      const firingRange = this.effectiveRange(regiment) * 0.88;
+      if (targetDistance <= firingRange) {
+        destination = regiment;
+      } else {
+        const retreatAngle = angleTo(target, regiment);
+        destination =
+          this.nearestWalkableOrderPoint(regiment, {
+            x: target.x + Math.cos(retreatAngle) * firingRange,
+            y: target.y + Math.sin(retreatAngle) * firingRange,
+          }) ?? regiment;
+      }
+    }
+    const routeDistance = distance(regiment, destination);
+    const travelSpeed = Math.max(
+      18,
+      stats.speed * formationSpeedMultiplier(regiment.formation),
+    );
+    const travelSeconds = routeDistance / travelSpeed;
+    const samples = Array.from({ length: 6 }, (_, index) => {
+      const ratio = index / 5;
+      return {
+        x: regiment.x + (destination.x - regiment.x) * ratio,
+        y: regiment.y + (destination.y - regiment.y) * ratio,
+      };
+    });
+
+    let rangedRisk = 0;
+    let interceptRisk = 0;
+    for (const enemy of enemies) {
+      const enemyDefinition = UNITS[enemy.type];
+      if (isArcherType(enemy.type) && enemy.ammo > 0) {
+        const exposedSamples = samples.filter(
+          (sample) =>
+            distance(sample, enemy) <= this.effectiveRange(enemy) &&
+            segmentIsWalkable(this.map, enemy, sample, 2),
+        ).length;
+        if (exposedSamples > 0) {
+          const exposureRatio = exposedSamples / samples.length;
+          const rangedDamage =
+            enemyDefinition.rangedDamage ?? enemyDefinition.meleeDamage;
+          const hitChance =
+            calculatedHitChance(
+              enemyDefinition.accuracy,
+              definition.evasion,
+              0,
+            ) / 100;
+          const damagePerHit = damageAfterArmor(
+            rangedDamage * enemy.statMultiplier,
+            definition.armor * regiment.statMultiplier,
+            enemyDefinition.armorPierce * enemy.statMultiplier,
+          );
+          const volleysPerSecond =
+            1 / Math.max(0.8, enemyDefinition.reload ?? 2.25);
+          rangedRisk +=
+            this.livingSoldiers(enemy).length *
+            damagePerHit *
+            hitChance *
+            volleysPerSecond *
+            travelSeconds *
+            exposureRatio *
+            0.18;
+        }
+      }
+      const closestRouteDistance = samples.reduce(
+        (nearest, sample) => Math.min(nearest, distance(sample, enemy)),
+        Number.POSITIVE_INFINITY,
+      );
+      if (
+        isCavalryType(regiment.type) &&
+        baseUnitType(enemy.type) === "spearShield" &&
+        closestRouteDistance < 270
+      ) {
+        interceptRisk += (270 - closestRouteDistance) * 0.9;
+      } else if (
+        isArcherType(regiment.type) &&
+        isCavalryType(enemy.type) &&
+        closestRouteDistance < 300
+      ) {
+        interceptRisk += (300 - closestRouteDistance) * 0.85;
+      } else if (
+        !isArcherType(enemy.type) &&
+        closestRouteDistance < 145
+      ) {
+        interceptRisk += (145 - closestRouteDistance) * 0.45;
+      }
+    }
+    const staminaCost = travelSeconds * (isCavalryType(regiment.type) ? 5 : 3);
+    const routeRisk = rangedRisk + interceptRisk + staminaCost;
+
+    const currentTarget = enemies.find(
+      (enemy) => enemy.id === regiment.targetId,
+    );
+    let opportunityCost = 0;
+    let baselineValue = 0;
+    if (currentTarget && currentTarget.id !== target.id) {
+      const currentDistance = this.regimentDistance(regiment, currentTarget);
+      if (regiment.mode === "接战" || regiment.mode === "枪阵") {
+        opportunityCost += 220;
+      } else if (regiment.mode === "射击") {
+        opportunityCost += 150;
+      } else if (currentDistance < 190) {
+        opportunityCost += 90;
+      }
+      baselineValue =
+        UNITS[currentTarget.type].cost *
+        (this.livingSoldiers(currentTarget).length /
+          Math.max(1, currentTarget.soldiers.length)) *
+        0.1;
+    }
+    if (
+      !isArcherType(regiment.type) &&
+      !isCavalryType(regiment.type) &&
+      allies.some(
+        (ally) =>
+          (isArcherType(ally.type) || ally.type === "strategist") &&
+          distance(regiment, ally) < 230 &&
+          distance(destination, ally) > distance(regiment, ally) + 150,
+      )
+    ) {
+      opportunityCost += 65;
+    }
+    if (
+      command === "focusFire" &&
+      routeDistance > 45 &&
+      regiment.mode === "射击"
+    ) {
+      opportunityCost += travelSeconds * 24;
+    }
+
+    const targetRatio =
+      this.livingSoldiers(target).length /
+      Math.max(1, target.soldiers.length);
+    const targetValue = targetDefinition.cost * (0.35 + targetRatio * 0.65);
+    const matchup = matchupMultiplier(
+      regiment.type,
+      target.type,
+      regiment.brace,
+    );
+    const nearbyAllies = allies.filter(
+      (ally) => this.regimentDistance(ally, target) < 230,
+    ).length;
+    const nearbyEnemies = enemies.filter(
+      (enemy) =>
+        enemy.id !== target.id &&
+        this.regimentDistance(enemy, target) < 230,
+    ).length;
+    const firingAngleDifference = Math.abs(
+      normalizeAngle(angleTo(target, destination) - target.facing),
+    );
+    const attacksShieldSide = firingAngleDifference > Math.PI / 3;
+    let benefit = targetValue * 0.22 * matchup;
+    if (command === "advance") {
+      benefit += Math.max(0, nearbyAllies - nearbyEnemies) * 48;
+      benefit += (1 - targetRatio) * 90;
+      if (nearbyAllies > 0) benefit += 55;
+    } else if (command === "focusFire") {
+      benefit += targetDefinition.shield === 0 ? 95 : 25;
+      if (attacksShieldSide) benefit += targetDefinition.shield * 1.8;
+      if (isArcherType(target.type) || target.type === "greatsword") {
+        benefit += 75;
+      }
+    } else if (command === "flank") {
+      benefit += targetDefinition.shield * 2.1;
+      benefit += nearbyAllies > 0 ? 145 : -90;
+      if (isCavalryType(regiment.type)) benefit += 70;
+    } else if (command === "pursuit") {
+      benefit =
+        targetDefinition.cost *
+        (this.survivingSoldiers(target).length /
+          Math.max(1, target.soldiers.length)) *
+        0.55;
+      opportunityCost += enemies.length * 32;
+    } else if (command === "intercept") {
+      benefit += isLargeType(target.type) ? 130 : 45;
+    }
+
+    const netValue =
+      benefit - routeRisk - opportunityCost - baselineValue;
+    const totalRisk = routeRisk + opportunityCost + baselineValue;
+    const dominantRisk =
+      rangedRisk >= interceptRisk && rangedRisk > 20
+        ? "沿途远程暴露"
+        : interceptRisk > 20
+          ? "途中截击风险"
+          : opportunityCost > 80
+            ? "放弃当前任务代价"
+            : `${travelSeconds.toFixed(1)}秒机动`;
+    return {
+      benefit,
+      routeRisk,
+      opportunityCost,
+      baselineValue,
+      netValue,
+      travelSeconds,
+      reason: `收益${Math.round(benefit)} / 风险${Math.round(totalRisk)} · ${dominantRisk}`,
+    };
+  }
+
+  private strategistFiringWaypoint(
+    regiment: Regiment,
+    target: Regiment,
+    allies: Regiment[],
+    enemies: Regiment[],
+  ) {
+    if (
+      !isArcherType(regiment.type) ||
+      isCavalryType(regiment.type) ||
+      UNITS[target.type].shield <= 0
+    ) {
+      return undefined;
+    }
+    const range = this.effectiveRange(regiment) * 0.78;
+    const forwardX = Math.cos(target.facing);
+    const forwardY = Math.sin(target.facing);
+    const rightX = -forwardY;
+    const rightY = forwardX;
+    const candidates = [1, -1]
+      .map((side) =>
+        this.nearestWalkableOrderPoint(regiment, {
+          x:
+            target.x +
+            rightX * range * side -
+            forwardX * range * 0.18,
+          y:
+            target.y +
+            rightY * range * side -
+            forwardY * range * 0.18,
+        }),
+      )
+      .filter((point): point is Point => Boolean(point))
+      .filter((point) => distance(regiment, point) < 620)
+      .map((point) => ({
+        point,
+        evaluation: this.evaluateStrategistDecision(
+          regiment,
+          target,
+          "focusFire",
+          allies,
+          enemies,
+          point,
+        ),
+      }))
+      .sort(
+        (first, second) =>
+          second.evaluation.netValue - first.evaluation.netValue,
+      );
+    const best = candidates[0];
+    if (!best) return undefined;
+    const direct = this.evaluateStrategistDecision(
+      regiment,
+      target,
+      "focusFire",
+      allies,
+      enemies,
+    );
+    return best.evaluation.netValue >= direct.netValue + 25 &&
+      best.evaluation.routeRisk < best.evaluation.benefit * 0.75
+      ? best.point
+      : undefined;
+  }
+
+  private strategistPursuitTargetFor(
+    regiment: Regiment,
+    activeEnemies: Regiment[],
+    routedEnemies: Regiment[],
+  ) {
+    const fastFootPursuer =
+      baseUnitType(regiment.type) === "greatsword" ||
+      regiment.type === "skirmisher";
+    if (!isCavalryType(regiment.type) && !fastFootPursuer) return undefined;
+    const target = [...routedEnemies]
+      .filter(
+        (enemy) =>
+          this.regimentDistance(regiment, enemy) <
+            (isCavalryType(regiment.type) ? 650 : 380) &&
+          !this.activeRegiments(regiment.team).some(
+            (ally) =>
+              ally.id !== regiment.id &&
+              ally.orderSource === "strategist" &&
+              ally.strategistCommandKind === "pursuit" &&
+              ally.orderedTargetId === enemy.id,
+          ),
+      )
+      .sort((first, second) => {
+        const score = (target: Regiment) =>
+          this.regimentDistance(regiment, target) +
+          this.survivingSoldiers(target).length * 5 -
+          UNITS[target.type].cost * 0.16;
+        return score(first) - score(second);
+      })[0];
+    if (!target) return undefined;
+    const targetDistance = this.regimentDistance(regiment, target);
+    const nearestActiveThreat = activeEnemies.reduce(
+      (nearest, enemy) =>
+        Math.min(nearest, this.regimentDistance(regiment, enemy)),
+      Number.POSITIVE_INFINITY,
+    );
+    if (
+      (regiment.mode === "接战" && targetDistance > 300) ||
+      (nearestActiveThreat <
+        (isCavalryType(regiment.type) ? 160 : 240)) ||
+      (!isCavalryType(regiment.type) && targetDistance > 340)
+    ) {
+      return undefined;
+    }
+    return target;
+  }
+
+  private releaseStrategistOrder(regiment: Regiment) {
+    if (regiment.orderSource !== "strategist") return;
+    regiment.orderedTargetId = undefined;
+    regiment.moveOrder = undefined;
+    regiment.moveOrderArrived = false;
+    regiment.orderSource = undefined;
+    regiment.path = [];
+    this.clearStrategistCommand(regiment);
+  }
+
+  private updateStrategistPlans() {
+    for (const team of ["player", "enemy"] as const) {
+      const strategist = this.activeStrategist(team);
+      if (!strategist || this.elapsed < this.strategistPlanAt[team]) continue;
+      this.strategistPlanAt[team] =
+        this.elapsed + STRATEGIST_PLAN_INTERVAL;
+      const enemyTeam = team === "player" ? "enemy" : "player";
+      const enemies = this.activeRegiments(enemyTeam);
+      const routedEnemies = this.routedRegiments(enemyTeam);
+      if (!enemies.length && !routedEnemies.length) continue;
+      const availableTargets = [...enemies, ...routedEnemies];
+      const allies = this.activeRegiments(team).filter(
+        (candidate) => candidate.id !== strategist.id,
+      );
+      let newOrders = 0;
+      let formationChanges = 0;
+      const commandExamples: string[] = [];
+      const formationExamples: string[] = [];
+      const archers = allies.filter(
+        (ally) =>
+          isArcherType(ally.type) &&
+          !isCavalryType(ally.type) &&
+          ally.orderSource !== "player",
+      );
+      const mainTarget = this.strategistMainTargetFor(team, allies, enemies);
+      const focusTarget = this.strategistFocusTargetFor(archers, enemies);
+      const hasFootFrontline = allies.some(
+        (ally) =>
+          !isArcherType(ally.type) &&
+          !isCavalryType(ally.type) &&
+          ally.type !== "strategist" &&
+          ally.type !== "warDrum",
+      );
+      const mainEffortRegimentIds = new Set(
+        mainTarget
+          ? allies
+              .filter((ally) => {
+                if (
+                  isArcherType(ally.type) ||
+                  (isCavalryType(ally.type) && hasFootFrontline) ||
+                  ally.type === "strategist" ||
+                  ally.type === "warDrum" ||
+                  ally.orderSource === "player"
+                ) {
+                  return false;
+                }
+                const currentTarget = enemies.find(
+                  (enemy) => enemy.id === ally.targetId,
+                );
+                const lockedInOtherFight =
+                  currentTarget &&
+                  currentTarget.id !== mainTarget.id &&
+                  (ally.mode === "接战" || ally.mode === "枪阵") &&
+                  this.regimentDistance(ally, currentTarget) < 180;
+                return (
+                  !lockedInOtherFight &&
+                  this.regimentDistance(ally, mainTarget) < 520
+                );
+              })
+              .sort((first, second) => {
+                const rolePenalty = (regiment: Regiment) =>
+                  baseUnitType(regiment.type) === "greatsword" ? 100 : 0;
+                return (
+                  this.regimentDistance(first, mainTarget) +
+                  rolePenalty(first) -
+                  this.regimentDistance(second, mainTarget) -
+                  rolePenalty(second)
+                );
+              })
+              .slice(0, 2)
+              .map((ally) => ally.id)
+          : [],
+      );
+
+      for (const ally of allies) {
+        if (ally.orderSource === "player") continue;
+        const formation = this.strategistFormationFor(ally, enemies);
+        if (this.elapsed >= ally.playerFormationControlUntil) {
+          const formationEvaluation = this.evaluateStrategistFormation(
+            ally,
+            formation,
+            enemies,
+          );
+          if (
+            formationEvaluation.netValue >= 25 &&
+            this.applyStrategistFormation(strategist, ally, formation)
+          ) {
+            formationChanges += 1;
+            strategist.strategistEstimatedBenefit +=
+              formationEvaluation.benefit;
+            strategist.strategistEstimatedRisk += formationEvaluation.risk;
+            if (formationExamples.length < 2) {
+              const formationName =
+                FORMATION_OPTIONS.find(
+                  (option) => option.key === formation,
+                )?.name ?? formation;
+              formationExamples.push(
+                `${UNITS[ally.type].name}改${formationName}` +
+                  `（${formationEvaluation.reason}）`,
+              );
+            }
+          }
+        }
+        if (ally.type === "warDrum") continue;
+
+        const retainedFlankTarget = enemies.find(
+          (enemy) =>
+            ally.orderSource === "strategist" &&
+            ally.strategistCommandKind === "flank" &&
+            enemy.id === ally.orderedTargetId &&
+            (ally.strategistCommandConfirmedAt < 0 ||
+              this.elapsed - ally.strategistCommandConfirmedAt < 2.5) &&
+            this.elapsed - ally.strategistCommandStartedAt < 14,
+        );
+        const canFlank =
+          isCavalryType(ally.type) ||
+          baseUnitType(ally.type) === "greatsword";
+        const flankOpportunity =
+          retainedFlankTarget || !canFlank
+            ? undefined
+            : this.strategistFlankTargetFor(ally, enemies, allies);
+        const retainedTacticalTarget = availableTargets.find(
+          (enemy) =>
+            ally.orderSource === "strategist" &&
+            ally.strategistCommandKind !== "flank" &&
+            enemy.id === ally.orderedTargetId &&
+            this.elapsed - ally.strategistCommandStartedAt < 6,
+        );
+        const pursuitTarget =
+          retainedTacticalTarget || retainedFlankTarget
+            ? undefined
+            : this.strategistPursuitTargetFor(
+                ally,
+                enemies,
+                routedEnemies,
+              );
+        const mainEffortTarget = mainEffortRegimentIds.has(ally.id)
+          ? mainTarget
+          : undefined;
+        const target =
+          retainedFlankTarget ??
+          retainedTacticalTarget ??
+          pursuitTarget ??
+          flankOpportunity?.target ??
+          mainEffortTarget ??
+          (archers.includes(ally) ? focusTarget : undefined);
+        if (!target) {
+          this.releaseStrategistOrder(ally);
+          continue;
+        }
+        const command: StrategistCommandKind =
+          retainedFlankTarget
+            ? "flank"
+            : retainedTacticalTarget
+              ? ally.strategistCommandKind ?? "focusFire"
+              : pursuitTarget
+                ? "pursuit"
+                : flankOpportunity
+                  ? "flank"
+                  : mainEffortTarget
+                    ? "advance"
+                    : "focusFire";
+        const continuingFocusOrder =
+          command === "focusFire" &&
+          ally.orderSource === "strategist" &&
+          ally.orderedTargetId === target.id &&
+          ally.strategistCommandKind === "focusFire";
+        const decisionWaypoint =
+          command === "flank"
+            ? ally.strategistWaypoint ??
+              flankOpportunity?.waypoint ??
+              this.strategistFlankWaypoint(ally, target, enemies)
+            : command === "focusFire"
+              ? continuingFocusOrder
+                ? ally.strategistCommandPhase === "moving"
+                  ? ally.strategistWaypoint
+                  : undefined
+                : this.strategistFiringWaypoint(
+                    ally,
+                    target,
+                    allies,
+                    enemies,
+                  )
+              : undefined;
+        const evaluation = this.evaluateStrategistDecision(
+          ally,
+          target,
+          command,
+          allies,
+          enemies,
+          decisionWaypoint,
+        );
+        const retainingSameOrder =
+          ally.orderSource === "strategist" &&
+          ally.orderedTargetId === target.id &&
+          ally.strategistCommandKind === command;
+        if (evaluation.netValue < (retainingSameOrder ? -20 : 25)) {
+          const rejectedKey = `${command}:${target.id}`;
+          if (
+            ally.strategistRejectedDecisionKey !== rejectedKey ||
+            this.elapsed - ally.strategistRejectedDecisionAt >= 6
+          ) {
+            strategist.strategistRejectedDecisions += 1;
+            strategist.strategistLastRejectedReason =
+              `${UNITS[ally.type].name}放弃${UNITS[target.type].name}` +
+              `：${evaluation.reason}`;
+            ally.strategistRejectedDecisionKey = rejectedKey;
+            ally.strategistRejectedDecisionAt = this.elapsed;
+          }
+          this.releaseStrategistOrder(ally);
+          continue;
+        }
+        ally.strategistRejectedDecisionKey = undefined;
+        ally.strategistDecisionBenefit = evaluation.benefit;
+        ally.strategistDecisionRisk =
+          evaluation.routeRisk +
+          evaluation.opportunityCost +
+          evaluation.baselineValue;
+        ally.strategistDecisionNetValue = evaluation.netValue;
+        ally.strategistDecisionReason = evaluation.reason;
+        const targetChanged =
+          ally.orderSource !== "strategist" ||
+          ally.orderedTargetId !== target.id;
+        const commandChanged =
+          targetChanged || ally.strategistCommandKind !== command;
+
+        if (targetChanged) {
+          ally.moveOrder = undefined;
+          ally.moveOrderArrived = false;
+          ally.orderedTargetId = target.id;
+          ally.targetId = target.id;
+          ally.orderSource = "strategist";
+          ally.playerOrderCompletedAt = -1;
+          ally.path = [];
+        }
+
+        if (commandChanged) {
+          ally.strategistCommandKind = command;
+          ally.strategistCommandStartedAt = this.elapsed;
+          ally.strategistCommandConfirmedAt = -1;
+          ally.strategistWaypoint = undefined;
+          ally.strategistCommandPhase = "executing";
+          if (command === "flank") {
+            if (decisionWaypoint) {
+              ally.strategistCommandPhase = "moving";
+              ally.strategistWaypoint = decisionWaypoint;
+              strategist.strategistFlanksOrdered += 1;
+            }
+          } else if (command === "focusFire" && decisionWaypoint) {
+            ally.strategistCommandPhase = "moving";
+            ally.strategistWaypoint = decisionWaypoint;
+          } else if (command === "pursuit") {
+            strategist.strategistPursuitOrders += 1;
+          }
+          strategist.strategistOrdersIssued += 1;
+          strategist.strategistCommandedRegimentIds[ally.id] = true;
+          strategist.strategistEstimatedBenefit += evaluation.benefit;
+          strategist.strategistEstimatedRisk +=
+            evaluation.routeRisk +
+            evaluation.opportunityCost +
+            evaluation.baselineValue;
+          ally.pendingStrategistTakeover = false;
+          newOrders += 1;
+          if (commandExamples.length < 2) {
+            const commandName =
+              command === "flank"
+                ? "牵制后包抄"
+                : command === "pursuit"
+                  ? "追歼溃军"
+                : command === "advance"
+                  ? "乘势围歼"
+                  : "集火";
+            commandExamples.push(
+              `${UNITS[ally.type].name}${commandName}${UNITS[target.type].name}` +
+                `（${evaluation.reason}）`,
+            );
+          }
+        }
+
+        ally.strategistCommandText = this.strategistCommandTextFor(
+          ally,
+          target,
+          command,
+          ally.strategistCommandPhase ?? "executing",
+        );
+      }
+
+      if (newOrders > 0 || formationChanges > 0) {
+        const firstCommandBatch =
+          newOrders > 0 && strategist.strategistOrdersIssued === newOrders;
+        const headline =
+          newOrders > 0
+            ? `军师令：抓住战术窗口 ×${newOrders}`
+            : `军师令：调整阵型 ×${formationChanges}`;
+          const changes = [
+            newOrders > 0 ? `${newOrders} 队收到具体战术任务` : "",
+            formationChanges > 0 ? `${formationChanges} 队调整阵型` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        this.recordBattleEvent({
+          kind: "strategyOrder",
+          team,
+          sourceRegiment: strategist,
+          count: Math.max(newOrders, formationChanges),
+          x: strategist.x,
+          y: strategist.y,
+          headline,
+          detail:
+            `${changes}；` +
+            `${
+              [...commandExamples, ...formationExamples].join("；") ||
+              "全军保持协同"
+            }。军师不提高伤害、命中或防御`,
+          prominent: firstCommandBatch,
+        });
+      }
+    }
+  }
+
+  private supportingWarDrum(regiment: Regiment, soldier: Soldier) {
+    return this.activeWarDrums(regiment.team)
+      .filter(
+        (candidate) =>
+          candidate.id !== regiment.id &&
+          distance(candidate, soldier) <= WAR_DRUM_AURA_RADIUS,
+      )
+      .sort(
+        (first, second) =>
+          distance(first, soldier) - distance(second, soldier),
+      )[0];
+  }
+
+  hasWarDrumSupport(regiment: Regiment, soldier?: Soldier) {
+    if (soldier) {
+      return Boolean(
+        soldier.alive &&
+          !soldier.routed &&
+          this.supportingWarDrum(regiment, soldier),
+      );
+    }
+    return this.livingSoldiers(regiment).some((recipient) =>
+      Boolean(this.supportingWarDrum(regiment, recipient)),
+    );
+  }
+
+  private updateWarDrumCoverage(dt: number) {
+    this.warDrumCoverageAccumulator += dt;
+    if (this.warDrumCoverageAccumulator < 0.25) return;
+    const coverageDuration = this.warDrumCoverageAccumulator;
+    this.warDrumCoverageAccumulator = 0;
+    const drumsByTeam = {
+      player: this.activeWarDrums("player"),
+      enemy: this.activeWarDrums("enemy"),
+    };
+    if (!drumsByTeam.player.length && !drumsByTeam.enemy.length) return;
+    const coveredByDrum = new Map<string, number>();
+    for (const regiment of this.regiments) {
+      if (regiment.type === "warDrum" || regiment.withdrawn) continue;
+      const availableDrums = drumsByTeam[regiment.team];
+      if (!availableDrums.length) continue;
+      for (const soldier of this.livingSoldiers(regiment)) {
+        const drum = availableDrums
+          .filter(
+            (candidate) =>
+              candidate.id !== regiment.id &&
+              distance(candidate, soldier) <= WAR_DRUM_AURA_RADIUS,
+          )
+          .sort(
+            (first, second) =>
+              distance(first, soldier) - distance(second, soldier),
+          )[0];
+        if (!drum) continue;
+        drum.warDrumCoveredSoldierSeconds += coverageDuration;
+        drum.warDrumSupportedRegimentIds[regiment.id] = true;
+        coveredByDrum.set(drum.id, (coveredByDrum.get(drum.id) ?? 0) + 1);
+      }
+    }
+    for (const drum of drumsByTeam.player.concat(drumsByTeam.enemy)) {
+      drum.warDrumPeakCoveredSoldiers = Math.max(
+        drum.warDrumPeakCoveredSoldiers,
+        coveredByDrum.get(drum.id) ?? 0,
+      );
+    }
   }
 
   private warDrumSupportCoverage(regiment: Regiment) {
@@ -1545,15 +3367,6 @@ export class BattleEngine {
       living.filter((soldier) => this.hasWarDrumSupport(regiment, soldier))
         .length / living.length
     );
-  }
-
-  private warDrumAccuracyBonus(regiment: Regiment, soldier?: Soldier) {
-    const coverage = soldier
-      ? this.hasWarDrumSupport(regiment, soldier)
-        ? 1
-        : 0
-      : this.warDrumSupportCoverage(regiment);
-    return WAR_DRUM_ACCURACY_BONUS * coverage;
   }
 
   private warDrumDamageBonus(regiment: Regiment, soldier?: Soldier) {
@@ -1574,6 +3387,31 @@ export class BattleEngine {
     return WAR_DRUM_ARMOR_PIERCE_BONUS * coverage;
   }
 
+  private recordWarDrumAccuracyDamage(
+    attribution: DamageAttribution | undefined,
+    damage: number,
+    killed: boolean,
+  ) {
+    if (
+      !attribution?.warDrumAccuracyHit ||
+      !attribution.warDrumId ||
+      damage <= 0
+    ) {
+      return;
+    }
+    const drum = this.regiments.find(
+      (regiment) =>
+        regiment.id === attribution.warDrumId && regiment.type === "warDrum",
+    );
+    if (!drum) return;
+    if (!attribution.hitCounted) {
+      drum.warDrumAccuracyHits += 1;
+      attribution.hitCounted = true;
+    }
+    drum.warDrumAccuracyDamage += damage;
+    if (killed) drum.warDrumAccuracyKills += 1;
+  }
+
   private warDrumMoraleLossMultiplier(
     regiment: Regiment,
     soldier?: Soldier,
@@ -1584,15 +3422,6 @@ export class BattleEngine {
         : 0
       : this.warDrumSupportCoverage(regiment);
     return 1 - (1 - WAR_DRUM_MORALE_LOSS_MULTIPLIER) * coverage;
-  }
-
-  private warDrumStaminaRecoveryMultiplier(
-    regiment: Regiment,
-    soldier: Soldier,
-  ) {
-    return this.hasWarDrumSupport(regiment, soldier)
-      ? WAR_DRUM_STAMINA_RECOVERY_MULTIPLIER
-      : 1;
   }
 
   private tryWarDrumRally(drum: Regiment) {
@@ -1632,12 +3461,14 @@ export class BattleEngine {
     routed.rallyProtectionUntil = this.elapsed + 8;
     routed.mode = "重整";
     routed.speedNow = 0;
-    this.notices.push({
-      id: noticeSequence++,
+    this.recordBattleEvent({
+      kind: "rally",
       team: drum.team,
-      text: `${drum.team === "player" ? "我方" : "敌军"}战鼓重整！${UNITS[routed.type].name}恢复 30% 士气`,
-      ttl: 3.6,
-      maxTtl: 3.6,
+      sourceRegiment: drum,
+      targetRegiment: routed,
+      x: routed.x,
+      y: routed.y,
+      prominent: true,
     });
     for (const soldier of this.survivingSoldiers(routed)) {
       soldier.routed = false;
@@ -1655,6 +3486,9 @@ export class BattleEngine {
   private preRoutMoraleFloor(regiment: Regiment, survivorCount: number) {
     if (isHeroType(regiment.type) && survivorCount > 0) {
       return regiment.maxMorale;
+    }
+    if (regiment.strategistSuppressionUntil > this.elapsed) {
+      return 0;
     }
     if (
       regiment.shattered ||
@@ -1686,9 +3520,10 @@ export class BattleEngine {
   }
 
   private heroMovementMultiplier(regiment: Regiment) {
-    return regiment.type === "heroCavalry" && this.heroSkillActive(regiment)
-      ? 1.6
-      : 1;
+    if (!this.heroSkillActive(regiment)) return 1;
+    if (regiment.type === "heroCavalry") return 1.6;
+    if (regiment.type === "greatsword") return 1.5;
+    return 1;
   }
 
   private tryActivateHeroSkill(
@@ -1707,7 +3542,7 @@ export class BattleEngine {
       return;
     }
     const shouldActivate =
-      regiment.type === "heroCavalry"
+      regiment.type === "heroCavalry" || regiment.type === "greatsword"
         ? targetDistance <= regimentStats(regiment).speed * 4
         : regiment.type === "heroArcher"
           ? targetDistance <= this.effectiveRange(regiment) &&
@@ -1741,6 +3576,7 @@ export class BattleEngine {
       return;
     }
     regiment.heroFrenzy = true;
+    regiment.frenzyNoticeUntil = this.elapsed + 2.2;
     for (const soldier of survivors) {
       soldier.stamina = soldier.maxStamina;
     }
@@ -1797,8 +3633,25 @@ export class BattleEngine {
       return;
     }
 
-    if (regiment.moveOrder) {
+    if (regiment.moveOrder && regiment.type !== "ballista") {
       this.updateMoveOrder(regiment, survivors, dt);
+      return;
+    }
+
+    if (
+      regiment.type === "strategist" &&
+      regiment.orderSource !== "player" &&
+      this.activeStrategist(regiment.team)?.id === regiment.id
+    ) {
+      this.updateStrategist(regiment, dt);
+      return;
+    }
+
+    if (
+      regiment.type !== "ballista" &&
+      regiment.orderSource === "strategist" &&
+      this.updateStrategistManeuver(regiment, survivors, dt)
+    ) {
       return;
     }
 
@@ -1829,10 +3682,18 @@ export class BattleEngine {
       !isArcherType(regiment.type)
     ) {
       const meleeDistance = UNITS[regiment.type].reach + 22;
+      const pursuitPoint =
+        regiment.orderSource === "strategist" &&
+        regiment.strategistCommandKind === "pursuit"
+          ? this.nearestWalkableOrderPoint(regiment, {
+              x: target.x + Math.cos(target.facing) * 135,
+              y: target.y + Math.sin(target.facing) * 135,
+            }) ?? targetPoint
+          : targetPoint;
       regiment.mode = "追击";
       regiment.brace = false;
       if (targetDistance > meleeDistance) {
-        this.moveRegiment(regiment, targetPoint, dt, 1.25);
+        this.moveRegiment(regiment, pursuitPoint, dt, 1.25);
       } else {
         regiment.speedNow = 0;
       }
@@ -1840,10 +3701,16 @@ export class BattleEngine {
       this.updateHorseArcher(regiment, target, dt);
     } else if (regiment.type === "skirmisher") {
       this.updateSkirmisher(regiment, target, dt);
+    } else if (regiment.type === "ballista") {
+      this.updateBallista(regiment, target, dt);
+      return;
     } else if (isArcherType(regiment.type)) {
       this.updateArcher(regiment, target, dt);
     } else if (regiment.type === "warDrum") {
       this.updateWarDrum(regiment, target, dt);
+    } else if (regiment.type === "lassoCavalry") {
+      this.updateLassoCavalry(regiment, target, dt);
+      return;
     } else if (isShockCavalryType(regiment.type)) {
       this.updateCavalry(regiment, target, targetDistance, dt);
     } else {
@@ -1872,6 +3739,108 @@ export class BattleEngine {
     }
 
     this.updateSoldiers(regiment, target, dt);
+  }
+
+  private updateStrategistManeuver(
+    regiment: Regiment,
+    survivors: Soldier[],
+    dt: number,
+  ) {
+    const command = regiment.strategistCommandKind;
+    const movingFlank = command === "flank";
+    const movingFocus =
+      command === "focusFire" &&
+      regiment.strategistCommandPhase === "moving" &&
+      Boolean(regiment.strategistWaypoint);
+    if (!movingFlank && !movingFocus) {
+      return false;
+    }
+    const strategist = this.activeStrategist(regiment.team);
+    const enemyTeam = regiment.team === "player" ? "enemy" : "player";
+    const target = this.regiments.find(
+      (candidate) =>
+        candidate.id === regiment.orderedTargetId &&
+        candidate.team === enemyTeam &&
+        this.survivingSoldiers(candidate).length > 0,
+    );
+    if (!strategist || !target) {
+      this.clearStrategistCommand(regiment);
+      regiment.orderedTargetId = undefined;
+      regiment.orderSource = undefined;
+      return false;
+    }
+
+    if (
+      regiment.strategistCommandPhase !== "moving" ||
+      !regiment.strategistWaypoint
+    ) {
+      return false;
+    }
+
+    const emergencyThreat = this.closestThreat(regiment);
+    const emergencyDistance =
+      movingFocus && emergencyThreat && isCavalryType(emergencyThreat.type)
+        ? 280
+        : movingFocus
+          ? 170
+          : 150;
+    if (
+      emergencyThreat &&
+      emergencyThreat.id !== target.id &&
+      this.regimentDistance(regiment, emergencyThreat) < emergencyDistance
+    ) {
+      this.releaseStrategistOrder(regiment);
+      regiment.targetId = emergencyThreat.id;
+      return false;
+    }
+
+    if (movingFlank) {
+      const refreshedWaypoint = this.strategistFlankWaypoint(regiment, target);
+      if (
+        refreshedWaypoint &&
+        distance(refreshedWaypoint, regiment.strategistWaypoint) > 60
+      ) {
+        regiment.strategistWaypoint = refreshedWaypoint;
+      }
+    }
+    const waypoint = regiment.strategistWaypoint;
+    const reached = distance(regiment, waypoint) <= 85;
+    const timedOut =
+      this.elapsed - regiment.strategistCommandStartedAt >=
+      (movingFlank ? 6.5 : 8);
+    if (timedOut && !reached) {
+      this.releaseStrategistOrder(regiment);
+      return false;
+    }
+    if (reached) {
+      regiment.strategistCommandPhase = "executing";
+      regiment.strategistWaypoint = undefined;
+      regiment.path = [];
+      if (movingFlank) {
+        regiment.chargeResolved = false;
+        regiment.chargeDistance = 0;
+        regiment.chargeParticipantIds = [];
+        regiment.breakthroughUntil = 0;
+        regiment.breakthroughX = undefined;
+        regiment.breakthroughY = undefined;
+        regiment.retreatTimer = 0;
+      }
+      regiment.strategistCommandText = this.strategistCommandTextFor(
+        regiment,
+        target,
+        command,
+        "executing",
+      );
+      return false;
+    }
+
+    regiment.mode = "侧翼机动";
+    regiment.brace = false;
+    regiment.targetId = target.id;
+    regiment.desiredFacing = angleTo(regiment, waypoint);
+    this.moveRegiment(regiment, waypoint, dt);
+    this.updateSoldiers(regiment, undefined, dt, false);
+    return survivors.length > 0;
   }
 
   private updateMoveOrder(
@@ -1980,6 +3949,14 @@ export class BattleEngine {
       regiment.routedAt = this.elapsed;
       regiment.rallyProgress = 0;
       regiment.routCount += 1;
+      this.recordBattleEvent({
+        kind: "rout",
+        team: regiment.team,
+        sourceRegiment: regiment,
+        x: regiment.x,
+        y: regiment.y,
+        prominent: true,
+      });
       regiment.targetId = undefined;
       regiment.orderedTargetId = undefined;
       regiment.moveOrder = undefined;
@@ -2182,8 +4159,37 @@ export class BattleEngine {
             this.survivingSoldiers(candidate).length > 0,
         )
       : undefined;
-    if (ordered) return ordered;
-    regiment.orderedTargetId = undefined;
+    if (ordered) {
+      if (regiment.orderSource === "player") {
+        regiment.playerOrderCompletedAt = -1;
+        return ordered;
+      }
+      if (regiment.orderSource === "strategist") {
+        if (regiment.strategistCommandKind === "pursuit") {
+          return ordered;
+        }
+        regiment.targetId = ordered.id;
+      } else {
+        return ordered;
+      }
+    }
+    if (
+      regiment.orderSource === "player" &&
+      regiment.playerOrderCompletedAt >= 0 &&
+      this.activeStrategist(regiment.team)
+    ) {
+      return undefined;
+    }
+    if (!ordered) {
+      regiment.orderedTargetId = undefined;
+      if (regiment.orderSource === "strategist") {
+        regiment.orderSource = undefined;
+        this.clearStrategistCommand(regiment);
+      } else if (regiment.orderSource === "player") {
+        regiment.orderSource = undefined;
+        regiment.playerOrderCompletedAt = -1;
+      }
+    }
     const activeEnemies = this.activeRegiments(enemyTeam);
     const enemies = activeEnemies.length
       ? activeEnemies
@@ -2269,8 +4275,20 @@ export class BattleEngine {
       if (regiment.type === "skirmisher" && isLargeType(enemy.type)) {
         score -= 180;
       }
+      if (regiment.type === "ballista") {
+        if (isWarElephantType(enemy.type)) score -= 360;
+        else if (isCavalryType(enemy.type)) score -= 300;
+        else if (enemy.type === "greatsword") score -= 120;
+        const packedTargets = this.activeRegiments(enemy.team)
+          .flatMap((candidate) => this.livingSoldiers(candidate))
+          .filter((soldier) => distance(soldier, enemy) <= 90).length;
+        score -= Math.min(9, packedTargets) * 20;
+      }
       if (isCavalryType(regiment.type) && enemy.type === "warDrum") {
         score -= 240;
+      }
+      if (enemy.type === "strategist") {
+        score -= isCavalryType(regiment.type) ? 360 : 180;
       }
       if (usingRangedTactics) {
         if (enemy.type === "greatsword") score -= 90;
@@ -2439,6 +4457,55 @@ export class BattleEngine {
     this.moveRegiment(regiment, firingPoint, dt);
   }
 
+  private updateBallista(regiment: Regiment, target: Regiment, dt: number) {
+    const definition = UNITS.ballista;
+    const targetPoint = this.targetPointFor(regiment, target);
+    const targetDistance = this.regimentDistance(regiment, target);
+    regiment.brace = false;
+    regiment.speedNow = 0;
+    regiment.moveOrder = undefined;
+    regiment.moveOrderArrived = false;
+    regiment.path = [];
+    regiment.desiredFacing = angleTo(regiment, targetPoint);
+    regiment.facing +=
+      normalizeAngle(regiment.desiredFacing - regiment.facing) *
+      Math.min(1, dt * 3);
+
+    if (regiment.ammo <= 0) {
+      if (regiment.shotTimer <= 0) {
+        regiment.shotTimer = BALLISTA_RELOAD_DURATION;
+      }
+      regiment.mode = "重装弩矢";
+      regiment.shotTimer -= dt;
+      if (regiment.shotTimer <= 0) {
+        const restoredAmmo = definition.ammo ?? 12;
+        regiment.ammo = restoredAmmo * regiment.soldiers.length;
+        for (const soldier of regiment.soldiers) soldier.ammo = restoredAmmo;
+        regiment.shotTimer = 0.35;
+      }
+      return;
+    }
+    if (
+      targetDistance > this.effectiveRange(regiment) ||
+      !this.hasLineOfSight(regiment, target)
+    ) {
+      regiment.mode = "待机瞄准";
+      return;
+    }
+
+    regiment.mode = "弩炮射击";
+    regiment.shotTimer -= dt;
+    if (regiment.shotTimer <= 0) {
+      const fired = this.fireVolley(regiment, target);
+      if (fired > 0) {
+        regiment.shotTimer =
+          regiment.ammo <= 0
+            ? BALLISTA_RELOAD_DURATION
+            : definition.reload ?? 4.6;
+      }
+    }
+  }
+
   private updateSkirmisher(
     regiment: Regiment,
     target: Regiment,
@@ -2506,6 +4573,220 @@ export class BattleEngine {
     }
   }
 
+  private warDrumSupportPosition(
+    regiment: Regiment,
+    allies: Regiment[],
+    enemies: Regiment[],
+  ) {
+    const friendlySoldiers = allies.flatMap((ally) =>
+      this.livingSoldiers(ally),
+    );
+    if (!friendlySoldiers.length) return undefined;
+    const enemySoldiers = enemies.flatMap((enemy) =>
+      this.livingSoldiers(enemy),
+    );
+    const allyCenters = allies.map((ally) => ({
+      x: ally.x,
+      y: ally.y,
+    }));
+    const clusterCenter = {
+      x:
+        allyCenters.reduce((sum, point) => sum + point.x, 0) /
+        allyCenters.length,
+      y:
+        allyCenters.reduce((sum, point) => sum + point.y, 0) /
+        allyCenters.length,
+    };
+    const baseCandidates: Point[] = [
+      { x: regiment.x, y: regiment.y },
+      clusterCenter,
+      ...allyCenters,
+    ];
+    for (let first = 0; first < allyCenters.length; first += 1) {
+      for (let second = first + 1; second < allyCenters.length; second += 1) {
+        baseCandidates.push({
+          x: (allyCenters[first].x + allyCenters[second].x) / 2,
+          y: (allyCenters[first].y + allyCenters[second].y) / 2,
+        });
+      }
+    }
+
+    const candidatePoints: Point[] = [];
+    const addCandidate = (point: Point) => {
+      candidatePoints.push({
+        x: clamp(
+          point.x,
+          UNITS.warDrum.collisionRadius + 4,
+          WORLD_WIDTH - UNITS.warDrum.collisionRadius - 4,
+        ),
+        y: clamp(
+          point.y,
+          UNITS.warDrum.collisionRadius + 4,
+          WORLD_HEIGHT - UNITS.warDrum.collisionRadius - 4,
+        ),
+      });
+    };
+    for (const base of baseCandidates) {
+      addCandidate(base);
+      if (!enemySoldiers.length) continue;
+      const nearestEnemy = enemySoldiers.reduce((nearest, enemy) =>
+        distance(base, enemy) < distance(base, nearest) ? enemy : nearest,
+      );
+      const awayAngle = angleTo(nearestEnemy, base);
+      for (const offset of [180, 260, 340]) {
+        addCandidate({
+          x: base.x + Math.cos(awayAngle) * offset,
+          y: base.y + Math.sin(awayAngle) * offset,
+        });
+      }
+    }
+
+    const uniqueCandidates = [
+      ...new Map(
+        candidatePoints.map((point) => [
+          `${Math.round(point.x)}:${Math.round(point.y)}`,
+          point,
+        ]),
+      ).values(),
+    ];
+    return uniqueCandidates
+      .filter((point) =>
+        isPointWalkable(
+          this.map,
+          point,
+          UNITS.warDrum.collisionRadius,
+        ),
+      )
+      .map((point) => {
+        const safety = enemySoldiers.length
+          ? enemySoldiers.reduce(
+              (nearest, enemy) => Math.min(nearest, distance(point, enemy)),
+              Number.POSITIVE_INFINITY,
+            )
+          : Number.POSITIVE_INFINITY;
+        return {
+          point,
+          coveredSoldiers: friendlySoldiers.filter(
+            (soldier) => distance(point, soldier) <= WAR_DRUM_AURA_RADIUS,
+          ).length,
+          safety,
+        };
+      })
+      .filter(
+        (candidate) =>
+          candidate.safety >= WAR_DRUM_SAFE_DISTANCE,
+      )
+      .sort((first, second) => {
+        if (first.coveredSoldiers !== second.coveredSoldiers) {
+          return second.coveredSoldiers - first.coveredSoldiers;
+        }
+        if (
+          Number.isFinite(first.safety) &&
+          Number.isFinite(second.safety) &&
+          Math.abs(first.safety - second.safety) > 1
+        ) {
+          return second.safety - first.safety;
+        }
+        return (
+          distance(regiment, first.point) -
+          distance(regiment, second.point)
+        );
+      })[0];
+  }
+
+  private updateStrategist(regiment: Regiment, dt: number) {
+    const enemies = this.activeRegiments(
+      regiment.team === "player" ? "enemy" : "player",
+    );
+    if (!enemies.length) {
+      regiment.mode = "军师指挥";
+      regiment.speedNow = 0;
+      this.updateSoldiers(regiment, undefined, dt, false);
+      return;
+    }
+    const threat = enemies.reduce((closest, enemy) =>
+      this.regimentDistance(regiment, enemy) <
+      this.regimentDistance(regiment, closest)
+        ? enemy
+        : closest,
+    );
+    const threatDistance = this.regimentDistance(regiment, threat);
+    regiment.brace = false;
+    regiment.mode = "军师指挥";
+    regiment.targetId = threat.id;
+    regiment.desiredFacing = angleTo(
+      regiment,
+      this.targetPointFor(regiment, threat),
+    );
+
+    const allies = this.activeRegiments(regiment.team).filter(
+      (candidate) =>
+        candidate.id !== regiment.id &&
+        candidate.type !== "strategist" &&
+        candidate.type !== "warDrum",
+    );
+    if (threatDistance < STRATEGIST_SAFE_DISTANCE || !allies.length) {
+      regiment.strategistSafePoint = undefined;
+      const escape = this.escapePoint(
+        regiment,
+        this.targetPointFor(regiment, threat),
+        380,
+      );
+      if (
+        segmentIsWalkable(
+          this.map,
+          regiment,
+          escape,
+          UNITS.strategist.collisionRadius,
+        )
+      ) {
+        this.moveRegiment(regiment, escape, dt);
+      } else {
+        regiment.speedNow = 0;
+      }
+      this.updateSoldiers(regiment, threat, dt);
+      return;
+    }
+
+    if (
+      !regiment.strategistSafePoint ||
+      this.elapsed >= regiment.strategistSafeRecheckAt
+    ) {
+      const allyCenter = allies.reduce(
+        (center, ally) => ({
+          x: center.x + ally.x / allies.length,
+          y: center.y + ally.y / allies.length,
+        }),
+        { x: 0, y: 0 },
+      );
+      const enemyCenter = enemies.reduce(
+        (center, enemy) => ({
+          x: center.x + enemy.x / enemies.length,
+          y: center.y + enemy.y / enemies.length,
+        }),
+        { x: 0, y: 0 },
+      );
+      const away = angleTo(enemyCenter, allyCenter);
+      regiment.strategistSafePoint = this.nearestWalkableOrderPoint(
+        regiment,
+        {
+          x: allyCenter.x + Math.cos(away) * 320,
+          y: allyCenter.y + Math.sin(away) * 320,
+        },
+      );
+      regiment.strategistSafeRecheckAt = this.elapsed + 0.4;
+    }
+    if (
+      regiment.strategistSafePoint &&
+      distance(regiment, regiment.strategistSafePoint) > 45
+    ) {
+      this.moveRegiment(regiment, regiment.strategistSafePoint, dt);
+    } else {
+      regiment.speedNow = 0;
+    }
+    this.updateSoldiers(regiment, threat, dt);
+  }
+
   private updateWarDrum(
     regiment: Regiment,
     target: Regiment,
@@ -2517,6 +4798,9 @@ export class BattleEngine {
     const allies = this.activeRegiments(regiment.team).filter(
       (candidate) =>
         candidate.id !== regiment.id && candidate.type !== "warDrum",
+    );
+    const enemies = this.activeRegiments(
+      regiment.team === "player" ? "enemy" : "player",
     );
     regiment.brace = false;
     regiment.desiredFacing = angleTo(regiment, this.targetPointFor(regiment, threat));
@@ -2537,7 +4821,27 @@ export class BattleEngine {
       return;
     }
 
-    if (threatDistance < 190) {
+    let supportChoice: { point: Point } | undefined;
+    if (threatDistance >= WAR_DRUM_SAFE_DISTANCE) {
+      if (
+        !regiment.warDrumSupportPoint ||
+        this.elapsed >= regiment.warDrumSupportRecheckAt
+      ) {
+        const recalculated = this.warDrumSupportPosition(
+          regiment,
+          allies,
+          enemies,
+        );
+        regiment.warDrumSupportPoint = recalculated?.point;
+        regiment.warDrumSupportRecheckAt = this.elapsed + 0.3;
+        supportChoice = recalculated;
+      } else {
+        supportChoice = { point: regiment.warDrumSupportPoint };
+      }
+    } else {
+      regiment.warDrumSupportPoint = undefined;
+    }
+    if (!supportChoice) {
       const escape = this.escapePoint(
         regiment,
         this.targetPointFor(regiment, threat),
@@ -2560,28 +4864,9 @@ export class BattleEngine {
       return;
     }
 
-    const frontline = allies.reduce((best, candidate) =>
-      this.regimentDistance(candidate, target) <
-      this.regimentDistance(best, target)
-        ? candidate
-        : best,
-    );
-    const behindAngle = angleTo(target, frontline);
-    const supportPoint = {
-      x: clamp(
-        frontline.x + Math.cos(behindAngle) * 190,
-        definition.collisionRadius + 4,
-        WORLD_WIDTH - definition.collisionRadius - 4,
-      ),
-      y: clamp(
-        frontline.y + Math.sin(behindAngle) * 190,
-        definition.collisionRadius + 4,
-        WORLD_HEIGHT - definition.collisionRadius - 4,
-      ),
-    };
     regiment.mode = "战鼓支援";
-    if (distance(regiment, supportPoint) > 58) {
-      this.moveRegiment(regiment, supportPoint, dt);
+    if (distance(regiment, supportChoice.point) > 58) {
+      this.moveRegiment(regiment, supportChoice.point, dt);
     } else {
       regiment.speedNow = 0;
     }
@@ -2772,6 +5057,591 @@ export class BattleEngine {
     }
   }
 
+  private lassoTargetAllowed(target: Regiment) {
+    return target.type !== "warElephant" && target.type !== "ballista";
+  }
+
+  private activeLassoSourceFor(target: Soldier) {
+    if (
+      !target.lassoedByRegimentId ||
+      target.lassoedBySoldierId === undefined ||
+      target.lassoedUntil <= this.elapsed
+    ) {
+      return undefined;
+    }
+    const regiment = this.regiments.find(
+      (candidate) => candidate.id === target.lassoedByRegimentId,
+    );
+    const rider = this.soldiers.find(
+      (candidate) => candidate.id === target.lassoedBySoldierId,
+    );
+    if (
+      !regiment ||
+      regiment.type !== "lassoCavalry" ||
+      regiment.withdrawn ||
+      regiment.mode === "溃逃" ||
+      regiment.mode === "败退" ||
+      !rider ||
+      !rider.alive ||
+      rider.routed ||
+      rider.regimentId !== regiment.id ||
+      rider.lassoTargetSoldierId !== target.id
+    ) {
+      return undefined;
+    }
+    return { regiment, rider };
+  }
+
+  private releaseLassoRider(rider: Soldier) {
+    const completedUse = rider.lassoTargetSoldierId !== undefined;
+    const target = rider.lassoTargetSoldierId
+      ? this.soldiers.find(
+          (soldier) => soldier.id === rider.lassoTargetSoldierId,
+        )
+      : undefined;
+    if (target?.lassoedBySoldierId === rider.id) {
+      target.lassoedByRegimentId = undefined;
+      target.lassoedBySoldierId = undefined;
+      target.lassoedUntil = 0;
+    }
+    if (rider.lassoTargetSoldierId) {
+      rider.lassoLastTargetSoldierId = rider.lassoTargetSoldierId;
+    }
+    rider.lassoTargetSoldierId = undefined;
+    rider.lassoPursuitSoldierId = undefined;
+    rider.lassoTargetRegimentId = undefined;
+    rider.lassoRetreatX = undefined;
+    rider.lassoRetreatY = undefined;
+    rider.lassoPhase = undefined;
+    if (completedUse) {
+      rider.lassoCooldownUntil = Math.max(
+        rider.lassoCooldownUntil,
+        this.elapsed + LASSO_COOLDOWN,
+      );
+    }
+  }
+
+  private syncLassoRegiment(regiment: Regiment) {
+    const active = this.livingSoldiers(regiment)
+      .map((rider) => ({
+        rider,
+        target: rider.lassoTargetSoldierId
+          ? this.soldiers.find(
+              (soldier) => soldier.id === rider.lassoTargetSoldierId,
+            )
+          : undefined,
+      }))
+      .filter(
+        (assignment) =>
+          assignment.target &&
+          this.activeLassoSourceFor(assignment.target)?.rider.id ===
+            assignment.rider.id,
+      );
+    regiment.lassoTargetSoldierId = active[0]?.target?.id;
+    regiment.lassoTargetRegimentId = active[0]?.target?.regimentId;
+    regiment.lassoStartedAt = active.length
+      ? Math.min(...active.map((assignment) => assignment.rider.lassoStartedAt))
+      : -100;
+    regiment.lassoRetreatX = active[0]?.rider.lassoRetreatX;
+    regiment.lassoRetreatY = active[0]?.rider.lassoRetreatY;
+    const coolingRiders = this.livingSoldiers(regiment).filter(
+      (rider) =>
+        rider.ammo > 0 &&
+        !rider.lassoTargetSoldierId &&
+        rider.lassoCooldownUntil > this.elapsed,
+    );
+    regiment.lassoCooldownUntil = coolingRiders.length
+      ? Math.min(...coolingRiders.map((rider) => rider.lassoCooldownUntil))
+      : 0;
+    return active as Array<{ rider: Soldier; target: Soldier }>;
+  }
+
+  private releaseLasso(regiment: Regiment) {
+    for (const rider of regiment.soldiers) this.releaseLassoRider(rider);
+    regiment.lassoTargetSoldierId = undefined;
+    regiment.lassoTargetRegimentId = undefined;
+    regiment.lassoSupportRegimentId = undefined;
+    regiment.lassoRetreatX = undefined;
+    regiment.lassoRetreatY = undefined;
+    regiment.lassoCooldownUntil = 0;
+  }
+
+  private nearestLassoSupport(
+    source: Regiment,
+    target: Soldier,
+  ) {
+    return this.activeRegiments(source.team)
+      .filter(
+        (ally) =>
+          ally.id !== source.id &&
+          !isArcherType(ally.type) &&
+          !isCavalryType(ally.type) &&
+          ally.type !== "strategist" &&
+          ally.type !== "warDrum" &&
+          ally.type !== "ballista",
+      )
+      .map((regiment) => {
+        const soldier = this.livingSoldiers(regiment).reduce<
+          Soldier | undefined
+        >(
+          (nearest, candidate) =>
+            !nearest || distance(candidate, target) < distance(nearest, target)
+              ? candidate
+              : nearest,
+          undefined,
+        );
+        return {
+          regiment,
+          soldier,
+          distance: soldier ? distance(soldier, target) : Infinity,
+        };
+      })
+      .filter((candidate) => candidate.soldier)
+      .sort((first, second) => first.distance - second.distance)
+      .find((candidate) => candidate.distance <= LASSO_SUPPORT_RADIUS);
+  }
+
+  private moveLassoedSoldier(
+    targetRegiment: Regiment,
+    target: Soldier,
+    destination: Point,
+    speed: number,
+    dt: number,
+  ) {
+    const remaining = distance(target, destination);
+    if (remaining <= 1) {
+      target.velocityX = 0;
+      target.velocityY = 0;
+      return;
+    }
+    const direction = angleTo(target, destination);
+    const move = Math.min(remaining, speed * dt);
+    const next = {
+      x: target.x + Math.cos(direction) * move,
+      y: target.y + Math.sin(direction) * move,
+    };
+    const previous = { x: target.x, y: target.y };
+    const radius = UNITS[targetRegiment.type].collisionRadius;
+    if (isPointWalkable(this.map, next, radius)) {
+      target.x = next.x;
+      target.y = next.y;
+    } else {
+      const xOnly = { x: next.x, y: target.y };
+      const yOnly = { x: target.x, y: next.y };
+      if (isPointWalkable(this.map, xOnly, radius)) target.x = xOnly.x;
+      else if (isPointWalkable(this.map, yOnly, radius)) target.y = yOnly.y;
+    }
+    target.velocityX = (target.x - previous.x) / Math.max(dt, 0.001);
+    target.velocityY = (target.y - previous.y) / Math.max(dt, 0.001);
+    target.path = [];
+    target.stuckTime = 0;
+    target.movingTime = 0;
+    target.impactReadyUntil = 0;
+    target.impactSpeed = 0;
+    target.chargeHitIds = [];
+  }
+
+  private moveLassoRider(
+    regiment: Regiment,
+    rider: Soldier,
+    destination: Point,
+    speedMultiplier: number,
+    dt: number,
+  ) {
+    const remaining = distance(rider, destination);
+    if (remaining <= 1) {
+      rider.velocityX = 0;
+      rider.velocityY = 0;
+      return;
+    }
+    const direction = angleTo(rider, destination);
+    const speed =
+      regimentStats(regiment).speed *
+      fatigueSpeedMultiplier(rider) *
+      this.terrainSpeed(rider, regiment.type, destination) *
+      speedMultiplier;
+    const move = Math.min(remaining, speed * dt);
+    const next = {
+      x: rider.x + Math.cos(direction) * move,
+      y: rider.y + Math.sin(direction) * move,
+    };
+    const previous = { x: rider.x, y: rider.y };
+    const radius = UNITS[regiment.type].collisionRadius;
+    if (isPointWalkable(this.map, next, radius)) {
+      rider.x = next.x;
+      rider.y = next.y;
+    } else {
+      const xOnly = { x: next.x, y: rider.y };
+      const yOnly = { x: rider.x, y: next.y };
+      if (isPointWalkable(this.map, xOnly, radius)) rider.x = xOnly.x;
+      else if (isPointWalkable(this.map, yOnly, radius)) rider.y = yOnly.y;
+    }
+    rider.velocityX = (rider.x - previous.x) / Math.max(dt, 0.001);
+    rider.velocityY = (rider.y - previous.y) / Math.max(dt, 0.001);
+    rider.facing = direction;
+    rider.path = [];
+    rider.stuckTime = 0;
+    rider.movingTime += dt;
+    rider.impactReadyUntil = 0;
+    rider.impactSpeed = 0;
+    rider.chargeHitIds = [];
+  }
+
+  private lassoRetreatPoint(
+    regiment: Regiment,
+    rider: Soldier,
+    threat: Point,
+  ) {
+    const away = angleTo(threat, rider);
+    const radius = UNITS[regiment.type].collisionRadius;
+    const angles = [
+      away,
+      away + Math.PI / 3,
+      away - Math.PI / 3,
+      away + Math.PI / 2,
+      away - Math.PI / 2,
+    ];
+    const candidates = angles.map((angle) => ({
+      x: clamp(
+        rider.x + Math.cos(angle) * LASSO_RETREAT_DISTANCE,
+        radius + 4,
+        WORLD_WIDTH - radius - 4,
+      ),
+      y: clamp(
+        rider.y + Math.sin(angle) * LASSO_RETREAT_DISTANCE,
+        radius + 4,
+        WORLD_HEIGHT - radius - 4,
+      ),
+    }));
+    return (
+      candidates
+        .filter((point) => isPointWalkable(this.map, point, radius))
+        .sort((first, second) => distance(second, threat) - distance(first, threat))[0] ??
+      candidates[0]
+    );
+  }
+
+  private updateLassoCavalry(
+    regiment: Regiment,
+    targetRegiment: Regiment,
+    dt: number,
+  ) {
+    const living = this.livingSoldiers(regiment);
+    if (!living.length) {
+      this.releaseLasso(regiment);
+      return;
+    }
+    regiment.ammo = living.reduce((sum, rider) => sum + rider.ammo, 0);
+    for (const rider of living) {
+      if (!rider.lassoTargetSoldierId) continue;
+      const target = this.soldiers.find(
+        (soldier) => soldier.id === rider.lassoTargetSoldierId,
+      );
+      const targetOwner = target ? this.activeLassoSourceFor(target) : undefined;
+      if (
+        !target ||
+        !target.alive ||
+        target.routed ||
+        !targetOwner ||
+        targetOwner.rider.id !== rider.id ||
+        distance(rider, target) > LASSO_BREAK_RANGE
+      ) {
+        this.releaseLassoRider(rider);
+      }
+    }
+    const enemyTeam = regiment.team === "player" ? "enemy" : "player";
+    const enemyRegiments = this.activeRegiments(enemyTeam).filter((candidate) =>
+      this.lassoTargetAllowed(candidate),
+    );
+    const enemySoldiers = enemyRegiments.flatMap((candidate) =>
+      this.livingSoldiers(candidate).filter(
+        (soldier) => soldier.knockedUntil <= this.elapsed,
+      ),
+    );
+    const pursuitOwners = new Map<number, number>();
+    for (const candidateRegiment of this.regiments) {
+      if (candidateRegiment.type !== "lassoCavalry") continue;
+      for (const rider of this.livingSoldiers(candidateRegiment)) {
+        if (rider.lassoTargetSoldierId) {
+          pursuitOwners.set(rider.lassoTargetSoldierId, rider.id);
+        } else if (rider.lassoPursuitSoldierId) {
+          pursuitOwners.set(rider.lassoPursuitSoldierId, rider.id);
+        }
+      }
+    }
+
+    for (const rider of living) {
+      if (
+        rider.lassoTargetSoldierId ||
+        rider.ammo <= 0 ||
+        this.activeLassoSourceFor(rider)
+      ) {
+        continue;
+      }
+      if (rider.lassoCooldownUntil > this.elapsed) {
+        if (rider.lassoPursuitSoldierId) {
+          pursuitOwners.delete(rider.lassoPursuitSoldierId);
+          rider.lassoPursuitSoldierId = undefined;
+        }
+        continue;
+      }
+      let pursued = rider.lassoPursuitSoldierId
+        ? enemySoldiers.find(
+            (soldier) => soldier.id === rider.lassoPursuitSoldierId,
+          )
+        : undefined;
+      if (!pursued && rider.lassoPursuitSoldierId) {
+        pursuitOwners.delete(rider.lassoPursuitSoldierId);
+        rider.lassoPursuitSoldierId = undefined;
+      }
+      if (
+        pursued &&
+        pursuitOwners.get(pursued.id) !== rider.id
+      ) {
+        pursued = undefined;
+        rider.lassoPursuitSoldierId = undefined;
+      }
+      const hasAlternative = enemySoldiers.some(
+        (candidate) =>
+          candidate.id !== rider.lassoLastTargetSoldierId &&
+          !pursuitOwners.has(candidate.id) &&
+          !this.activeLassoSourceFor(candidate),
+      );
+      if (
+        pursued &&
+        (this.activeLassoSourceFor(pursued) ||
+          (hasAlternative && pursued.id === rider.lassoLastTargetSoldierId))
+      ) {
+        pursuitOwners.delete(pursued.id);
+        pursued = undefined;
+        rider.lassoPursuitSoldierId = undefined;
+      }
+      if (!pursued) {
+        pursued = enemySoldiers
+          .filter(
+            (candidate) =>
+              !pursuitOwners.has(candidate.id) &&
+              !this.activeLassoSourceFor(candidate) &&
+              (!hasAlternative ||
+                candidate.id !== rider.lassoLastTargetSoldierId),
+          )
+          .sort((first, second) => distance(rider, first) - distance(rider, second))[0];
+        if (pursued) {
+          rider.lassoPursuitSoldierId = pursued.id;
+          pursuitOwners.set(pursued.id, rider.id);
+        }
+      }
+      if (
+        !pursued ||
+        distance(rider, pursued) > LASSO_CAST_RANGE ||
+        pursued.knockedUntil > this.elapsed
+      ) {
+        continue;
+      }
+      if (pursued.lassoTargetSoldierId) {
+        this.releaseLassoRider(pursued);
+      }
+      const actualTargetRegiment = this.regiments.find(
+        (candidate) => candidate.id === pursued!.regimentId,
+      );
+      if (!actualTargetRegiment) {
+        pursuitOwners.delete(pursued.id);
+        rider.lassoPursuitSoldierId = undefined;
+        continue;
+      }
+      const retreatPoint = this.lassoRetreatPoint(
+        regiment,
+        rider,
+        actualTargetRegiment,
+      );
+      rider.lassoPursuitSoldierId = undefined;
+      rider.lassoTargetSoldierId = pursued.id;
+      rider.lassoTargetRegimentId = actualTargetRegiment.id;
+      rider.lassoStartedAt = this.elapsed;
+      rider.lassoRetreatX = retreatPoint.x;
+      rider.lassoRetreatY = retreatPoint.y;
+      rider.lassoPhase = "retreat";
+      pursued.lassoedByRegimentId = regiment.id;
+      pursued.lassoedBySoldierId = rider.id;
+      pursued.lassoedUntil = this.elapsed + LASSO_DURATION;
+      pursued.path = [];
+      rider.ammo = Math.max(0, rider.ammo - 1);
+      regiment.ammo = Math.max(0, regiment.ammo - 1);
+      regiment.lassoCaptures += 1;
+    }
+
+    let assignments = this.syncLassoRegiment(regiment);
+    const hasLassoAmmo = living.some((rider) => rider.ammo > 0);
+    const hasPursuit = living.some((rider) => rider.lassoPursuitSoldierId);
+    if (!assignments.length && !hasPursuit && !hasLassoAmmo) {
+      const targetPoint = this.targetPointFor(regiment, targetRegiment);
+      const contactDistance = this.regimentDistance(regiment, targetRegiment);
+      regiment.mode =
+        contactDistance <= UNITS[regiment.type].reach + 22
+          ? "接战"
+          : "推进";
+      regiment.desiredFacing = angleTo(regiment, targetPoint);
+      if (contactDistance > UNITS[regiment.type].reach + 18) {
+        this.moveRegiment(regiment, targetPoint, dt);
+      } else {
+        regiment.speedNow = 0;
+      }
+      this.updateSoldiers(regiment, targetRegiment, dt, true);
+      return;
+    }
+
+    const stats = regimentStats(regiment);
+    for (const rider of living) {
+      if (rider.lassoTargetSoldierId) {
+        const target = this.soldiers.find(
+          (soldier) => soldier.id === rider.lassoTargetSoldierId,
+        );
+        const actualTargetRegiment = target
+          ? this.regiments.find(
+              (candidate) => candidate.id === target.regimentId,
+            )
+          : undefined;
+        if (!target || !actualTargetRegiment) continue;
+        const towSpeedMultiplier = isCavalryType(actualTargetRegiment.type)
+          ? LASSO_CAVALRY_TOW_SPEED_MULTIPLIER
+          : 1;
+        if (rider.lassoPhase === "retreat") {
+          const nearestSquadmateDistance = this.livingSoldiers(
+            actualTargetRegiment,
+          )
+            .filter((soldier) => soldier.id !== target.id)
+            .reduce(
+              (nearest, soldier) => Math.min(nearest, distance(soldier, target)),
+              Infinity,
+            );
+          const retreatPoint = {
+            x: rider.lassoRetreatX ?? rider.x,
+            y: rider.lassoRetreatY ?? rider.y,
+          };
+          const retreatDuration = this.elapsed - rider.lassoStartedAt;
+          const retreatComplete =
+            retreatDuration >= LASSO_MAX_RETREAT_DURATION ||
+            (retreatDuration >= LASSO_MIN_RETREAT_DURATION &&
+              (nearestSquadmateDistance >= LASSO_ISOLATION_DISTANCE ||
+                distance(rider, retreatPoint) <= 34));
+          if (retreatComplete) {
+            rider.lassoPhase = this.nearestLassoSupport(regiment, target)?.soldier
+              ? "delivery"
+              : "execution";
+          } else {
+            this.moveLassoRider(
+              regiment,
+              rider,
+              retreatPoint,
+              1.34 * towSpeedMultiplier,
+              dt,
+            );
+            this.moveLassoedSoldier(
+              actualTargetRegiment,
+              target,
+              rider,
+              LASSO_RETREAT_DRAG_SPEED * towSpeedMultiplier,
+              dt,
+            );
+            continue;
+          }
+        }
+        if (rider.lassoPhase === "delivery") {
+          const support = this.nearestLassoSupport(regiment, target);
+          if (!support?.soldier) {
+            rider.lassoPhase = "execution";
+          } else {
+            this.moveLassoRider(
+              regiment,
+              rider,
+              support.soldier,
+              1.08 * towSpeedMultiplier,
+              dt,
+            );
+            this.moveLassoedSoldier(
+              actualTargetRegiment,
+              target,
+              support.soldier,
+              LASSO_DELIVERY_SPEED * towSpeedMultiplier,
+              dt,
+            );
+            if (distance(target, support.soldier) <= 44) {
+              this.releaseLassoRider(rider);
+            }
+            continue;
+          }
+        }
+        if (rider.lassoPhase === "execution") {
+          this.moveLassoedSoldier(
+            actualTargetRegiment,
+            target,
+            rider,
+            LASSO_EXECUTION_DRAG_SPEED * towSpeedMultiplier,
+            dt,
+          );
+          const meleeRange =
+            UNITS[regiment.type].reach +
+            UNITS[actualTargetRegiment.type].collisionRadius;
+          if (distance(rider, target) <= meleeRange && rider.attackTimer <= 0) {
+            rider.facing = angleTo(rider, target);
+            this.meleeAttack(regiment, rider, actualTargetRegiment, target);
+            rider.attackTimer =
+              stats.attackInterval * this.random.between(0.82, 1.15);
+            rider.stamina = Math.max(
+              0,
+              rider.stamina - 4.5 * STAMINA_DRAIN_MULTIPLIER,
+            );
+            rider.lastAttackAt = this.elapsed;
+            if (!target.alive) this.releaseLassoRider(rider);
+          }
+        }
+        continue;
+      }
+      if (rider.lassoPursuitSoldierId && rider.ammo > 0) {
+        const pursued = this.soldiers.find(
+          (soldier) => soldier.id === rider.lassoPursuitSoldierId,
+        );
+        if (pursued) this.moveLassoRider(regiment, rider, pursued, 1.08, dt);
+      } else if (rider.ammo > 0) {
+        const escape = this.lassoRetreatPoint(
+          regiment,
+          rider,
+          targetRegiment,
+        );
+        this.moveLassoRider(regiment, rider, escape, 1.2, dt);
+      }
+    }
+
+    assignments = this.syncLassoRegiment(regiment);
+    const allAvailableRidersCooling = living
+      .filter((rider) => rider.ammo > 0 && !rider.lassoTargetSoldierId)
+      .every((rider) => rider.lassoCooldownUntil > this.elapsed);
+    regiment.mode = assignments.some(
+      (assignment) => assignment.rider.lassoPhase === "retreat",
+    )
+      ? "套索脱离"
+      : assignments.some(
+            (assignment) => assignment.rider.lassoPhase === "delivery",
+          )
+        ? "套索押送"
+        : assignments.some(
+              (assignment) => assignment.rider.lassoPhase === "execution",
+            )
+          ? "套索围杀"
+          : allAvailableRidersCooling
+            ? "套索整备"
+            : "套索追猎";
+    regiment.lassoSupportRegimentId = assignments
+      .map((assignment) => this.nearestLassoSupport(regiment, assignment.target))
+      .find((support) => support)?.regiment.id;
+    regiment.speedNow = living.reduce(
+      (speed, rider) =>
+        Math.max(speed, Math.hypot(rider.velocityX, rider.velocityY)),
+      0,
+    );
+    this.updateSoldiers(regiment, targetRegiment, dt, false);
+  }
+
   private updateCavalry(
     regiment: Regiment,
     target: Regiment,
@@ -2791,10 +5661,10 @@ export class BattleEngine {
       regiment,
       disengageThreat,
     );
-    const disengageClearance = depletedHorseArcher ? 420 : 340;
-    const disengageStartDistance = 340;
-    const regroupDangerDistance = depletedHorseArcher ? 250 : 340;
-    const disengageAmount = depletedHorseArcher ? 520 : 430;
+    const disengageClearance = 480;
+    const disengageStartDistance = disengageClearance;
+    const regroupDangerDistance = depletedHorseArcher ? 250 : 280;
+    const disengageAmount = 600;
     this.resolveCavalryChargeIfReady(regiment);
     if (
       regiment.chargeResolved &&
@@ -2826,7 +5696,7 @@ export class BattleEngine {
           regiment,
           this.escapePoint(regiment, disengagePoint, disengageAmount),
           dt,
-          1.28,
+          1.38,
         );
         return;
       }
@@ -2875,7 +5745,7 @@ export class BattleEngine {
           regiment,
           this.escapePoint(regiment, disengagePoint, disengageAmount),
           dt,
-          1.28,
+          1.38,
         );
       } else {
         regiment.mode = "重整";
@@ -2915,7 +5785,7 @@ export class BattleEngine {
         regiment,
         this.escapePoint(regiment, disengagePoint, disengageAmount),
         dt,
-        1.28,
+        1.38,
       );
       return;
     }
@@ -2947,6 +5817,14 @@ export class BattleEngine {
 
   private waypointFor(regiment: Regiment, destination: Point) {
     const radius = UNITS[regiment.type].collisionRadius;
+    // A smaller enemy can stand at a bridge edge that this unit cannot occupy.
+    // Route to a reachable approach point instead of searching for an invalid goal.
+    if (
+      !isPointWalkable(this.map, destination, radius) &&
+      circleIntersectsTerrain(this.map, "water", destination, radius)
+    ) {
+      destination = this.nearestWalkablePoint(destination, radius) ?? destination;
+    }
     if (segmentIsWalkable(this.map, regiment, destination, radius)) {
       regiment.path = [];
       return destination;
@@ -3014,7 +5892,10 @@ export class BattleEngine {
       regiment.x = next.x;
       regiment.y = next.y;
       regiment.speedNow = speed;
-      if (isCavalryType(regiment.type) && regiment.mode === "推进") {
+      if (
+        isCavalryType(regiment.type) &&
+        (regiment.mode === "推进" || regiment.mode === "侧翼机动")
+      ) {
         regiment.chargeDistance += move;
       }
     } else {
@@ -3055,6 +5936,13 @@ export class BattleEngine {
     destination: Point,
     radius: number,
   ) {
+    // Formation slots and melee targets can lie outside a narrow crossing.
+    if (
+      !isPointWalkable(this.map, destination, radius) &&
+      circleIntersectsTerrain(this.map, "water", destination, radius)
+    ) {
+      destination = this.nearestWalkablePoint(destination, radius) ?? destination;
+    }
     if (segmentIsWalkable(this.map, soldier, destination, radius)) {
       soldier.path = [];
       return destination;
@@ -3288,13 +6176,59 @@ export class BattleEngine {
         soldier.chargeHitIds = [];
         continue;
       }
+      if (this.activeLassoSourceFor(soldier)) {
+        soldier.movingTime = 0;
+        soldier.impactReadyUntil = 0;
+        soldier.impactSpeed = 0;
+        soldier.chargeHitIds = [];
+        soldier.path = [];
+        continue;
+      }
+      if (
+        regiment.type === "lassoCavalry" &&
+        (soldier.lassoTargetSoldierId || soldier.lassoPursuitSoldierId)
+      ) {
+        soldier.path = [];
+        soldier.stuckTime = 0;
+        continue;
+      }
       const slot = formationSlotPosition(regiment, index);
       const slotDistance = distance(soldier, slot);
       const centerDistance = distance(soldier, cohesionCenter);
       const hardDetached = living.length > 3 && centerDistance > 230;
+      const lassoAssist =
+        !isArcherType(regiment.type) && regiment.type !== "lassoCavalry"
+          ? this.soldiers
+              .filter(
+                (candidate) =>
+                  candidate.alive &&
+                  !candidate.routed &&
+                  candidate.team !== regiment.team &&
+                  Boolean(this.activeLassoSourceFor(candidate)),
+              )
+              .map((candidate) => ({
+                soldier: candidate,
+                regiment: this.regiments.find(
+                  (candidateRegiment) =>
+                    candidateRegiment.id === candidate.regimentId,
+                ),
+                distance: distance(soldier, candidate),
+              }))
+              .filter(
+                (candidate) =>
+                  candidate.regiment &&
+                  candidate.distance <=
+                    definition.reach +
+                      UNITS[candidate.regiment.type].collisionRadius +
+                      24,
+              )
+              .sort((first, second) => first.distance - second.distance)[0]
+          : undefined;
       const nearest =
+        lassoAssist?.soldier ??
         targetAssignments.get(soldier.id) ??
         this.nearestSoldier(soldier, targetSoldiers);
+      const combatTargetRegiment = lassoAssist?.regiment ?? targetRegiment;
       const nearestDistance = nearest ? distance(soldier, nearest) : Infinity;
       const archerMelee =
         isArcherType(regiment.type) &&
@@ -3303,12 +6237,16 @@ export class BattleEngine {
         withdrawing && !(archerMelee && regiment.type !== "horseArcher");
       const meleeRange =
         definition.reach +
-        (nearest && targetRegiment
-          ? UNITS[targetRegiment.type].collisionRadius
+        (nearest && combatTargetRegiment
+          ? UNITS[combatTargetRegiment.type].collisionRadius
           : 0);
+      const canSoldierFight = !(
+        regiment.type === "strategist" && soldier.isCommander
+      );
       if (
         allowCombat &&
-        targetRegiment &&
+        canSoldierFight &&
+        combatTargetRegiment &&
         nearest &&
         !hardDetached &&
         nearestDistance <= meleeRange &&
@@ -3320,7 +6258,12 @@ export class BattleEngine {
       ) {
         soldier.facing = angleTo(soldier, nearest);
         if (soldier.attackTimer <= 0) {
-          this.meleeAttack(regiment, soldier, targetRegiment, nearest);
+          this.meleeAttack(
+            regiment,
+            soldier,
+            combatTargetRegiment,
+            nearest,
+          );
           soldier.attackTimer =
             stats.attackInterval *
             this.heroAttackIntervalMultiplier(regiment) *
@@ -3379,6 +6322,7 @@ export class BattleEngine {
         (regiment.mode === "推进" || regiment.mode === "接战") &&
         (slotDistance < 190 || canFinish);
       const closingForCombat =
+        canSoldierFight &&
         allowCombat &&
         !soldierWithdrawing &&
         !hardDetached &&
@@ -3448,6 +6392,10 @@ export class BattleEngine {
       );
       const catchUpMultiplier = closingForCombat
         ? 1.48
+        : regiment.type === "strategist" &&
+            soldier.isCommander &&
+            cohesionDistance > 30
+          ? 4
         : hardDetached
           ? 4.2
         : cohesionDistance > 260
@@ -3525,6 +6473,7 @@ export class BattleEngine {
         hasChargeStamina(soldier) &&
         (regiment.mode === "推进" ||
           regiment.mode === "移动" ||
+          regiment.mode === "侧翼机动" ||
           (isCavalryType(regiment.type) &&
             !regiment.chargeResolved &&
             (regiment.mode === "接战" ||
@@ -3567,12 +6516,193 @@ export class BattleEngine {
     return nearest;
   }
 
+  private registerStrategistRearHit(
+    attackerRegiment: Regiment,
+    defenderRegiment: Regiment,
+    point: Point,
+  ) {
+    if (
+      attackerRegiment.orderSource !== "strategist" ||
+      attackerRegiment.strategistCommandKind !== "flank" ||
+      attackerRegiment.orderedTargetId !== defenderRegiment.id
+    ) {
+      return;
+    }
+    const strategist = this.activeStrategist(attackerRegiment.team);
+    if (!strategist) return;
+    strategist.strategistRearHits += 1;
+    if (attackerRegiment.strategistCommandConfirmedAt >= 0) return;
+    attackerRegiment.strategistCommandConfirmedAt = this.elapsed;
+    attackerRegiment.strategistCommandText = `合击得手 · 背后突击${UNITS[defenderRegiment.type].name}`;
+    strategist.strategistFlanksCompleted += 1;
+    this.recordBattleEvent({
+      kind: "strategyExecution",
+      team: attackerRegiment.team,
+      sourceRegiment: attackerRegiment,
+      targetRegiment: defenderRegiment,
+      count: 1,
+      x: point.x,
+      y: point.y,
+      headline: `军令落实：前后夹击${UNITS[defenderRegiment.type].name}`,
+      detail: `${UNITS[attackerRegiment.type].name}在正面友军牵制后完成迂回，并从背后命中`,
+      prominent: true,
+    });
+  }
+
+  private registerStrategistFocusFireHit(
+    source: Regiment,
+    target: Regiment,
+    point: Point,
+  ) {
+    if (
+      source.orderSource !== "strategist" ||
+      source.strategistCommandKind !== "focusFire" ||
+      source.orderedTargetId !== target.id
+    ) {
+      return;
+    }
+    const coordinatedShooters = this.activeRegiments(source.team).filter(
+      (ally) =>
+        isArcherType(ally.type) &&
+        !isCavalryType(ally.type) &&
+        ally.orderSource === "strategist" &&
+        ally.strategistCommandKind === "focusFire" &&
+        ally.orderedTargetId === target.id,
+    );
+    const availableShooters = this.activeRegiments(source.team).filter(
+      (ally) =>
+        isArcherType(ally.type) &&
+        !isCavalryType(ally.type) &&
+        this.livingSoldiers(ally).length > 0,
+    );
+    const requiredShooters = Math.min(2, availableShooters.length);
+    if (
+      requiredShooters === 0 ||
+      coordinatedShooters.length < requiredShooters
+    ) {
+      return;
+    }
+    const strategist = this.activeStrategist(source.team);
+    if (!strategist) return;
+    const concentrated = coordinatedShooters.length >= 2;
+    const moralePressure = Math.min(concentrated ? 14 : 3.5, target.morale);
+    if (moralePressure <= 0) return;
+    target.morale = Math.max(0, target.morale - moralePressure);
+    target.strategistSuppressionUntil = this.elapsed + 1.5;
+    const targetCasualtyRatio =
+      1 -
+      this.survivingSoldiers(target).length /
+        Math.max(1, target.soldiers.length);
+    if (
+      !target.shattered &&
+      target.morale <= 0 &&
+      targetCasualtyRatio >= 0.08
+    ) {
+      target.shattered = true;
+      target.casualtyRoutTriggered = true;
+      strategist.strategistRoutedRegiments += 1;
+    }
+    strategist.strategistFocusFireHits += 1;
+    strategist.strategistMoralePressure += moralePressure;
+    strategist.strategistFocusFireMoralePressure += moralePressure;
+    if (
+      coordinatedShooters.some(
+        (shooter) => shooter.strategistCommandConfirmedAt >= 0,
+      )
+    ) {
+      return;
+    }
+    for (const shooter of coordinatedShooters) {
+      shooter.strategistCommandConfirmedAt = this.elapsed;
+    }
+    this.recordBattleEvent({
+      kind: "strategyExecution",
+      team: source.team,
+      sourceRegiment: source,
+      targetRegiment: target,
+      count: coordinatedShooters.length,
+      x: point.x,
+      y: point.y,
+      headline: concentrated
+        ? `军令落实：集中射击压制${UNITS[target.type].name}`
+        : `军令落实：重点射击${UNITS[target.type].name}`,
+      detail: concentrated
+        ? `${coordinatedShooters.length} 支远程军团同时命中同一目标，持续削弱其士气`
+        : `弓兵持续命中军师指定的重点目标，逐步施加士气压力`,
+      prominent: true,
+    });
+  }
+
+  private registerStrategistMeleePressure(
+    source: Regiment,
+    target: Regiment,
+  ) {
+    if (
+      source.orderSource !== "strategist" ||
+      source.orderedTargetId !== target.id ||
+      isArcherType(source.type)
+    ) {
+      return;
+    }
+    const coordinatedAttackers = this.activeRegiments(source.team).filter(
+      (ally) =>
+        !isArcherType(ally.type) &&
+        ally.orderSource === "strategist" &&
+        ally.orderedTargetId === target.id &&
+        this.regimentDistance(ally, target) < 210,
+    );
+    if (coordinatedAttackers.length < 2) return;
+    const pressureKey = `${source.team}:${target.id}`;
+    if (this.elapsed < (this.strategistPressureAt[pressureKey] ?? 0)) return;
+
+    const attackAngles = coordinatedAttackers.map((ally) =>
+      angleTo(target, ally),
+    );
+    const attacksFromDifferentSides = attackAngles.some(
+      (first, firstIndex) =>
+        attackAngles.some(
+          (second, secondIndex) =>
+            secondIndex > firstIndex &&
+            Math.abs(normalizeAngle(first - second)) > Math.PI * 0.52,
+        ),
+    );
+    const moralePressure = Math.min(
+      attacksFromDifferentSides ? 14 : 7,
+      target.morale,
+    );
+    if (moralePressure <= 0) return;
+    target.morale = Math.max(0, target.morale - moralePressure);
+    target.strategistSuppressionUntil = this.elapsed + 1.5;
+    const targetCasualtyRatio =
+      1 -
+      this.survivingSoldiers(target).length /
+        Math.max(1, target.soldiers.length);
+    if (
+      !target.shattered &&
+      attacksFromDifferentSides &&
+      target.morale <= 0 &&
+      targetCasualtyRatio >= 0.1
+    ) {
+      target.shattered = true;
+      target.casualtyRoutTriggered = true;
+      const strategist = this.activeStrategist(source.team);
+      if (strategist) strategist.strategistRoutedRegiments += 1;
+    }
+    this.strategistPressureAt[pressureKey] = this.elapsed + 0.5;
+    const strategist = this.activeStrategist(source.team);
+    if (strategist) {
+      strategist.strategistMoralePressure += moralePressure;
+      strategist.strategistMeleeMoralePressure += moralePressure;
+    }
+  }
+
   private meleeAttack(
     attackerRegiment: Regiment,
     attacker: Soldier,
     defenderRegiment: Regiment,
     defender: Soldier,
   ) {
+    if (attackerRegiment.type === "strategist" && attacker.isCommander) return;
     attacker.attackPulse = 1;
     attacker.attackAttempts += 1;
     const attackDefinition = UNITS[attackerRegiment.type];
@@ -3605,6 +6735,20 @@ export class BattleEngine {
       (attackerRegiment.type === "heroInfantry" ||
         attackerRegiment.type === "heroArcher") &&
       this.heroSkillActive(attackerRegiment);
+    const supportingDrum = this.supportingWarDrum(
+      attackerRegiment,
+      attacker,
+    );
+    const baseHit = swordSkillActive
+      ? 100
+      : calculatedHitChance(
+          attackDefinition.accuracy *
+            attackerRegiment.statMultiplier *
+            fatigueCombatMultiplier(attacker) +
+            (attacker.isCommander ? 12 : 0),
+          defendDefinition.evasion * defenderRegiment.statMultiplier,
+          flank ? 12 : 0,
+        );
     const hit = swordSkillActive
       ? 100
       : calculatedHitChance(
@@ -3614,9 +6758,17 @@ export class BattleEngine {
             (attacker.isCommander ? 12 : 0),
           defendDefinition.evasion * defenderRegiment.statMultiplier,
           (flank ? 12 : 0) +
-            this.warDrumAccuracyBonus(attackerRegiment, attacker),
+            (supportingDrum ? WAR_DRUM_ACCURACY_BONUS : 0),
         );
-    if (this.random.next() * 100 > hit) return;
+    const hitRoll = this.random.next() * 100;
+    if (hitRoll > hit) return;
+    const attribution: DamageAttribution | undefined =
+      supportingDrum && hitRoll > baseHit
+        ? {
+            warDrumId: supportingDrum.id,
+            warDrumAccuracyHit: true,
+          }
+        : undefined;
 
     let damage =
       damageAfterArmor(
@@ -3647,7 +6799,39 @@ export class BattleEngine {
       attackerRegiment,
       defenderRegiment,
     );
-    this.applyDamage(defenderRegiment, defender, damage, attackerRegiment, attacker);
+    this.applyDamage(
+      defenderRegiment,
+      defender,
+      damage,
+      attackerRegiment,
+      attacker,
+      undefined,
+      "melee",
+      false,
+      attribution,
+    );
+    this.registerStrategistMeleePressure(
+      attackerRegiment,
+      defenderRegiment,
+    );
+    if (flank) {
+      this.registerStrategistRearHit(
+        attackerRegiment,
+        defenderRegiment,
+        defender,
+      );
+      this.recordBattleEvent({
+        kind: "flank",
+        team: attackerRegiment.team,
+        sourceRegiment: attackerRegiment,
+        targetRegiment: defenderRegiment,
+        count: 1,
+        damage,
+        x: defender.x,
+        y: defender.y,
+        prominent: true,
+      });
+    }
     if (isWarElephantType(attackerRegiment.type)) {
       const sweepTargets = this.regiments
         .filter((regiment) => regiment.team !== attackerRegiment.team)
@@ -3688,6 +6872,9 @@ export class BattleEngine {
     defenderRegiment: Regiment,
     defender: Soldier,
   ) {
+    if (attackerRegiment.type === "strategist" && attacker.isCommander) {
+      return false;
+    }
     const monsterCharge = isWarElephantType(attackerRegiment.type);
     const coordinatedCavalryCharge =
       usesCoordinatedCavalryCharge(attackerRegiment);
@@ -3758,6 +6945,8 @@ export class BattleEngine {
     const defenderFrontDifference = Math.abs(
       normalizeAngle(angleTo(defender, attacker) - defender.facing),
     );
+    const rearCharge =
+      defenderFrontDifference > (Math.PI * 2) / 3;
     const bracedAgainstCavalry =
       baseUnitType(defenderRegiment.type) === "spearShield" &&
       defenderRegiment.brace &&
@@ -3787,6 +6976,24 @@ export class BattleEngine {
       impactAngle,
       "charge",
     );
+    if (defenderFrontDifference > (Math.PI * 2) / 3) {
+      this.registerStrategistRearHit(
+        attackerRegiment,
+        defenderRegiment,
+        defender,
+      );
+      this.recordBattleEvent({
+        kind: "flank",
+        team: attackerRegiment.team,
+        sourceRegiment: attackerRegiment,
+        targetRegiment: defenderRegiment,
+        count: 1,
+        damage: impactDamage,
+        x: defender.x,
+        y: defender.y,
+        prominent: true,
+      });
+    }
 
     if (bracedAgainstCavalry) {
       this.applyDamage(
@@ -3798,6 +7005,17 @@ export class BattleEngine {
         impactAngle + Math.PI,
         "brace",
       );
+      this.recordBattleEvent({
+        kind: "brace",
+        team: defenderRegiment.team,
+        sourceRegiment: defenderRegiment,
+        targetRegiment: attackerRegiment,
+        count: 1,
+        damage: 24 * defenderRegiment.statMultiplier,
+        x: attacker.x,
+        y: attacker.y,
+        prominent: true,
+      });
     }
 
     const supportRadius = defendDefinition.collisionRadius * 2 + 10;
@@ -3814,7 +7032,8 @@ export class BattleEngine {
         bracedAgainstCavalry,
         nearbySupport,
         defenderRegiment.formation,
-      ) * defenderRegiment.statMultiplier;
+      ) *
+      defenderRegiment.statMultiplier;
     const knockdown = defender.alive && force >= stability;
     if (knockdown) {
       attackerRegiment.knockdowns += 1;
@@ -3830,6 +7049,17 @@ export class BattleEngine {
       defender.impactSpeed = 0;
       defender.chargeHitIds = [];
     }
+    this.recordBattleEvent({
+      kind: knockdown ? "charge" : "chargeHit",
+      team: attackerRegiment.team,
+      sourceRegiment: attackerRegiment,
+      targetRegiment: defenderRegiment,
+      count: 1,
+      damage: impactDamage,
+      x: defender.x,
+      y: defender.y,
+      prominent: true,
+    });
     if (usesCoordinatedCavalryCharge(attackerRegiment)) {
       this.registerCavalryChargeImpact(
         attackerRegiment,
@@ -3850,6 +7080,7 @@ export class BattleEngine {
           : isShockCavalryType(attackerRegiment.type)
             ? 4
             : 1.5) +
+        (rearCharge ? 14 : 0) +
         (knockdown ? 2 : 0);
       defenderRegiment.morale = Math.max(
         0,
@@ -3942,6 +7173,7 @@ export class BattleEngine {
     impactAngle?: number,
     kind: DamageKind = "melee",
     bypassGuardTransfer = false,
+    attribution?: DamageAttribution,
   ) {
     if (!soldier.alive) return;
     if (
@@ -3970,6 +7202,7 @@ export class BattleEngine {
           impactAngle,
           kind,
           true,
+          attribution,
         );
         damage *= 0.3;
       }
@@ -3982,24 +7215,43 @@ export class BattleEngine {
     if (actualDamage <= 0) return;
     if (sourceRegiment) {
       sourceRegiment.damageDealt += actualDamage;
+      sourceRegiment.damageByTarget[regiment.id] =
+        (sourceRegiment.damageByTarget[regiment.id] ?? 0) + actualDamage;
     }
     soldier.hitPulse = 1;
     soldier.hitAngle =
       impactAngle ??
       (sourceSoldier ? angleTo(sourceSoldier, soldier) : soldier.facing);
+    const supportingDrum = this.supportingWarDrum(regiment, soldier);
+    const moraleLossMultiplier = supportingDrum
+      ? WAR_DRUM_MORALE_LOSS_MULTIPLIER
+      : 1;
     soldier.hp -= actualDamage;
     regiment.lastDamageAt = this.elapsed;
     const closeCombatCohesion =
       kind === "melee" &&
       !isArcherType(regiment.type) &&
       (regiment.mode === "接战" || regiment.mode === "枪阵");
-    const moraleDamage =
+    const baseMoraleDamage =
       actualDamage *
       0.012 *
-      (closeCombatCohesion ? 0.45 : 1) *
-      this.warDrumMoraleLossMultiplier(regiment, soldier);
+      (closeCombatCohesion ? 0.45 : 1);
     if (!isHeroType(regiment.type)) {
-      regiment.morale = Math.max(0, regiment.morale - moraleDamage);
+      const moraleBeforeDamage = regiment.morale;
+      const unsupportedMorale = Math.max(
+        0,
+        moraleBeforeDamage - baseMoraleDamage,
+      );
+      regiment.morale = Math.max(
+        0,
+        moraleBeforeDamage - baseMoraleDamage * moraleLossMultiplier,
+      );
+      if (supportingDrum) {
+        supportingDrum.warDrumMoralePreserved += Math.max(
+          0,
+          regiment.morale - unsupportedMorale,
+        );
+      }
     }
     if (wasRouted && sourceRegiment && sourceRegiment.morale > 0) {
       sourceRegiment.morale = Math.min(
@@ -4008,16 +7260,49 @@ export class BattleEngine {
       );
     }
     const killed = soldier.hp <= 0;
-    this.damageEffects.push({
-      id: damageSequence++,
-      x: soldier.x,
-      y: soldier.y,
-      damage: actualDamage,
-      kind,
-      ttl: kind === "charge" ? 1.18 : 0.92,
-      maxTtl: kind === "charge" ? 1.18 : 0.92,
+    this.recordWarDrumAccuracyDamage(
+      attribution,
+      actualDamage,
       killed,
-    });
+    );
+    const maxTtl = kind === "charge" || kind === "brace" ? 1.2 : 1;
+    const existingDamageEffect = [...this.damageEffects]
+      .reverse()
+      .find(
+        (effect) =>
+          effect.kind === kind &&
+          effect.sourceRegimentId === sourceRegiment?.id &&
+          effect.targetRegimentId === regiment.id &&
+          effect.maxTtl - effect.ttl <= 0.38,
+      );
+    if (existingDamageEffect) {
+      existingDamageEffect.damage += actualDamage;
+      existingDamageEffect.hits += 1;
+      existingDamageEffect.kills += killed ? 1 : 0;
+      existingDamageEffect.x =
+        (existingDamageEffect.x * (existingDamageEffect.hits - 1) + soldier.x) /
+        existingDamageEffect.hits;
+      existingDamageEffect.y =
+        (existingDamageEffect.y * (existingDamageEffect.hits - 1) + soldier.y) /
+        existingDamageEffect.hits;
+      existingDamageEffect.ttl = Math.max(existingDamageEffect.ttl, maxTtl * 0.72);
+    } else {
+      this.damageEffects.push({
+        id: damageSequence++,
+        x: soldier.x,
+        y: soldier.y,
+        damage: actualDamage,
+        kind,
+        sourceTeam: sourceRegiment?.team,
+        sourceType: sourceRegiment?.type,
+        sourceRegimentId: sourceRegiment?.id,
+        targetRegimentId: regiment.id,
+        hits: 1,
+        kills: killed ? 1 : 0,
+        ttl: maxTtl,
+        maxTtl,
+      });
+    }
     if (!killed) return;
     soldier.alive = false;
     soldier.routed = false;
@@ -4039,24 +7324,88 @@ export class BattleEngine {
       3.2 +
       (regiment.maxMorale / Math.max(1, regiment.soldiers.length)) * 0.55;
     if (!isHeroType(regiment.type)) {
+      const moraleBeforeDeathShock = regiment.morale;
+      const baseDeathShock =
+        deathShock * (closeCombatCohesion ? 0.8 : 1);
+      const unsupportedMorale = Math.max(
+        0,
+        moraleBeforeDeathShock - baseDeathShock,
+      );
       regiment.morale = Math.max(
         0,
-        regiment.morale -
-          deathShock *
-            (closeCombatCohesion ? 0.8 : 1) *
-            this.warDrumMoraleLossMultiplier(regiment, soldier),
+        moraleBeforeDeathShock - baseDeathShock * moraleLossMultiplier,
       );
+      if (supportingDrum) {
+        supportingDrum.warDrumMoralePreserved += Math.max(
+          0,
+          regiment.morale - unsupportedMorale,
+        );
+      }
     }
     if (sourceRegiment) {
       sourceRegiment.kills += 1;
+      sourceRegiment.killsByTarget[regiment.id] =
+        (sourceRegiment.killsByTarget[regiment.id] ?? 0) + 1;
+      regiment.lossesBySource[sourceRegiment.id] =
+        (regiment.lossesBySource[sourceRegiment.id] ?? 0) + 1;
       if (sourceRegiment.morale > 0) {
         sourceRegiment.morale = Math.min(
           sourceRegiment.maxMorale,
           sourceRegiment.morale + 0.9,
         );
       }
+      if (
+        sourceRegiment.orderSource === "strategist" &&
+        sourceRegiment.strategistCommandKind === "pursuit" &&
+        sourceRegiment.orderedTargetId === regiment.id
+      ) {
+        const strategist = this.activeStrategist(sourceRegiment.team);
+        if (strategist) {
+          strategist.strategistPursuitKills += 1;
+          if (sourceRegiment.strategistCommandConfirmedAt < 0) {
+            sourceRegiment.strategistCommandConfirmedAt = this.elapsed;
+            this.recordBattleEvent({
+              kind: "strategyExecution",
+              team: sourceRegiment.team,
+              sourceRegiment,
+              targetRegiment: regiment,
+              count: 1,
+              x: soldier.x,
+              y: soldier.y,
+              headline: `军令落实：追歼${UNITS[regiment.type].name}`,
+              detail: `${UNITS[sourceRegiment.type].name}封锁退路，开始消灭溃逃士兵`,
+              prominent: true,
+            });
+          }
+        }
+      }
     }
     if (sourceSoldier) sourceSoldier.kills += 1;
+  }
+
+  private ballistaPierceTarget(shooter: Soldier, firstTarget: Soldier) {
+    const direction = angleTo(shooter, firstTarget);
+    const firstDistance = distance(shooter, firstTarget);
+    const enemyTeam = shooter.team === "player" ? "enemy" : "player";
+    return this.soldiers
+      .filter((candidate) => candidate.alive && candidate.team === enemyTeam)
+      .map((candidate) => {
+        const dx = candidate.x - shooter.x;
+        const dy = candidate.y - shooter.y;
+        const forward = dx * Math.cos(direction) + dy * Math.sin(direction);
+        const lateral = Math.abs(
+          -dx * Math.sin(direction) + dy * Math.cos(direction),
+        );
+        return { candidate, forward, lateral };
+      })
+      .filter(
+        ({ candidate, forward, lateral }) =>
+          candidate.id !== firstTarget.id &&
+          forward > firstDistance + 8 &&
+          forward <= firstDistance + 130 &&
+          lateral <= 20,
+      )
+      .sort((first, second) => first.forward - second.forward)[0]?.candidate;
   }
 
   private fireVolley(
@@ -4065,7 +7414,7 @@ export class BattleEngine {
     accuracyModifier = 0,
     damageMultiplier = 1,
     maxArrows = 8,
-    allShooters = false,
+    allShooters = true,
   ) {
     const shooters = this.livingSoldiers(regiment).filter(
       (soldier) => soldier.ammo > 0,
@@ -4130,6 +7479,35 @@ export class BattleEngine {
         regiment.type === "skirmisher" && isLargeType(target.type)
           ? SKIRMISHER_LARGE_DAMAGE_MULTIPLIER
           : 1;
+      const supportingDrum = this.supportingWarDrum(regiment, shooter);
+      const attackAccuracy =
+        definition.accuracy *
+          regiment.statMultiplier *
+          fatigueCombatMultiplier(shooter) +
+        (shooter.isCommander ? 12 : 0);
+      const targetEvasion =
+        UNITS[target.type].evasion * target.statMultiplier;
+      const baseAccuracyModifier =
+        elevationModifier +
+        accuracyModifier +
+        formationIncomingRangedAccuracyModifier(target.formation);
+      const baseHitChance = calculatedHitChance(
+        attackAccuracy,
+        targetEvasion,
+        baseAccuracyModifier,
+      );
+      const hitChance = calculatedHitChance(
+        attackAccuracy,
+        targetEvasion,
+        baseAccuracyModifier +
+          (supportingDrum ? WAR_DRUM_ACCURACY_BONUS : 0),
+      );
+      const hitRoll = this.random.next() * 100;
+      const hit = hitRoll <= hitChance;
+      const pierceTarget =
+        regiment.type === "ballista" && hit
+          ? this.ballistaPierceTarget(shooter, targetSoldier)
+          : undefined;
       this.projectiles.push({
         id: projectileSequence++,
         team: regiment.team,
@@ -4166,21 +7544,22 @@ export class BattleEngine {
         impactForce:
           regiment.type === "skirmisher"
             ? SKIRMISHER_JAVELIN_IMPACT_FORCE
-            : 0,
-        hit:
-          this.random.next() * 100 <=
-          calculatedHitChance(
-            definition.accuracy *
-              regiment.statMultiplier *
-              fatigueCombatMultiplier(shooter) +
-              (shooter.isCommander ? 12 : 0),
-            UNITS[target.type].evasion * target.statMultiplier,
-              elevationModifier +
-              accuracyModifier +
-              this.warDrumAccuracyBonus(regiment, shooter) +
-              formationIncomingRangedAccuracyModifier(target.formation),
-          ),
-        kind: regiment.type === "skirmisher" ? "javelin" : "arrow",
+            : regiment.type === "ballista"
+              ? BALLISTA_BOLT_IMPACT_FORCE
+              : 0,
+        hit,
+        pierceTargetSoldierId: pierceTarget?.id,
+        warDrumId: supportingDrum?.id,
+        warDrumAccuracyHit:
+          Boolean(supportingDrum) &&
+          hitRoll > baseHitChance &&
+          hitRoll <= hitChance,
+        kind:
+          regiment.type === "skirmisher"
+            ? "javelin"
+            : regiment.type === "ballista"
+              ? "bolt"
+              : "arrow",
       });
     }
     return fired;
@@ -4207,7 +7586,7 @@ export class BattleEngine {
           const definition = UNITS[regiment.type];
           const incoming = Math.atan2(projectile.vy, projectile.vx);
           const interruptsCavalryCharge =
-            projectile.kind === "javelin" &&
+            (projectile.kind === "javelin" || projectile.kind === "bolt") &&
             isCavalryType(regiment.type) &&
             !regiment.chargeResolved &&
             (regiment.mode === "推进" ||
@@ -4222,6 +7601,9 @@ export class BattleEngine {
           const frontal =
             Math.abs(normalizeAngle(incoming + Math.PI - target.facing)) <
             Math.PI / 3;
+          const rear =
+            Math.abs(normalizeAngle(incoming + Math.PI - target.facing)) >
+            (Math.PI * 2) / 3;
           let damage = damageAfterArmor(
             projectile.damage,
             definition.armor * regiment.statMultiplier,
@@ -4240,7 +7622,34 @@ export class BattleEngine {
             undefined,
             incoming,
             "ranged",
+            false,
+            projectile.warDrumAccuracyHit && projectile.warDrumId
+              ? {
+                  warDrumId: projectile.warDrumId,
+                  warDrumAccuracyHit: true,
+                }
+              : undefined,
           );
+          if (source) {
+            this.registerStrategistFocusFireHit(
+              source,
+              regiment,
+              target,
+            );
+          }
+          if (source && rear) {
+            this.recordBattleEvent({
+              kind: "rearShot",
+              team: source.team,
+              sourceRegiment: source,
+              targetRegiment: regiment,
+              count: 1,
+              damage,
+              x: target.x,
+              y: target.y,
+              prominent: true,
+            });
+          }
           if (interruptsCavalryCharge) {
             regiment.chargeResolved = true;
             regiment.chargeDistance = 0;
@@ -4263,7 +7672,10 @@ export class BattleEngine {
               rider.velocityY = 0;
             }
           }
-          if (projectile.kind === "javelin" && target.alive) {
+          if (
+            (projectile.kind === "javelin" || projectile.kind === "bolt") &&
+            target.alive
+          ) {
             const supportRadius = definition.collisionRadius * 2 + 10;
             const nearbySupport = this.survivingSoldiers(regiment).filter(
               (ally) =>
@@ -4278,7 +7690,8 @@ export class BattleEngine {
                 regiment.type === "spearShield" && regiment.brace,
                 nearbySupport,
                 regiment.formation,
-              ) * regiment.statMultiplier;
+              ) *
+              regiment.statMultiplier;
             const knockdown = projectile.impactForce >= stability;
             if (knockdown) {
               if (source) source.knockdowns += 1;
@@ -4309,6 +7722,85 @@ export class BattleEngine {
               maxTtl: knockdown ? 0.52 : 0.34,
               knockdown,
             });
+          }
+          if (projectile.kind === "bolt" && projectile.pierceTargetSoldierId) {
+            const pierced = this.soldiers.find(
+              (soldier) => soldier.id === projectile.pierceTargetSoldierId,
+            );
+            const piercedRegiment = pierced
+              ? this.regiments.find(
+                  (candidate) => candidate.id === pierced.regimentId,
+                )
+              : undefined;
+            if (pierced && pierced.alive && piercedRegiment) {
+              const piercedDefinition = UNITS[piercedRegiment.type];
+              const piercedFrontal =
+                Math.abs(
+                  normalizeAngle(incoming + Math.PI - pierced.facing),
+                ) < Math.PI / 3;
+              let piercedDamage = damageAfterArmor(
+                projectile.damage * 0.72,
+                piercedDefinition.armor * piercedRegiment.statMultiplier,
+                projectile.armorPierce,
+              );
+              piercedDamage *= shieldDamageMultiplier(
+                piercedDefinition.shield,
+                piercedFrontal,
+                "ranged",
+              );
+              this.applyDamage(
+                piercedRegiment,
+                pierced,
+                piercedDamage,
+                source,
+                undefined,
+                incoming,
+                "ranged",
+              );
+              if (pierced.alive) {
+                const supportRadius = piercedDefinition.collisionRadius * 2 + 10;
+                const nearbySupport = this.survivingSoldiers(piercedRegiment).filter(
+                  (ally) =>
+                    ally.id !== pierced.id &&
+                    ally.knockedUntil <= this.elapsed &&
+                    distance(ally, pierced) <= supportRadius,
+                ).length;
+                const stability =
+                  calculatedStability(
+                    piercedRegiment.type,
+                    staminaRatio(pierced),
+                    piercedRegiment.type === "spearShield" && piercedRegiment.brace,
+                    nearbySupport,
+                    piercedRegiment.formation,
+                  ) * piercedRegiment.statMultiplier;
+                const impactForce = projectile.impactForce * 0.78;
+                if (impactForce >= stability) {
+                  if (source) source.knockdowns += 1;
+                  pierced.knockedUntil = this.elapsed + 0.9;
+                  pierced.knockdownStarted = this.elapsed;
+                  pierced.knockbackX = Math.cos(incoming) * 105;
+                  pierced.knockbackY = Math.sin(incoming) * 105;
+                  pierced.movingTime = 0;
+                  pierced.impactReadyUntil = 0;
+                  pierced.impactSpeed = 0;
+                  pierced.chargeHitIds = [];
+                }
+                if (
+                  isCavalryType(piercedRegiment.type) &&
+                  !piercedRegiment.chargeResolved
+                ) {
+                  piercedRegiment.chargeResolved = true;
+                  piercedRegiment.chargeDistance = 0;
+                  piercedRegiment.chargeParticipantIds = [];
+                  piercedRegiment.breakthroughUntil = 0;
+                  piercedRegiment.retreatTimer = Math.max(
+                    piercedRegiment.retreatTimer,
+                    1.4,
+                  );
+                  piercedRegiment.mode = "拉开距离";
+                }
+              }
+            }
           }
         }
       }
@@ -4387,6 +7879,77 @@ export class BattleEngine {
       );
       regiment.morale = Math.max(0, regiment.morale);
     }
+  }
+
+  private resolveElephantTrampleContacts() {
+    const regimentById = new Map(
+      this.regiments.map((regiment) => [regiment.id, regiment]),
+    );
+    const elephants = this.soldiers.filter((soldier) => {
+      const regiment = regimentById.get(soldier.regimentId);
+      return Boolean(
+        regiment &&
+          isWarElephantType(regiment.type) &&
+          soldier.alive &&
+          !soldier.routed &&
+          soldier.knockedUntil <= this.elapsed &&
+          Math.hypot(soldier.velocityX, soldier.velocityY) > 8,
+      );
+    });
+    const possibleTargets = this.soldiers.filter(
+      (soldier) => soldier.alive && !soldier.routed,
+    );
+    const currentContacts = new Set<string>();
+
+    for (const elephant of elephants) {
+      const elephantRegiment = regimentById.get(elephant.regimentId)!;
+      const elephantDefinition = UNITS[elephantRegiment.type];
+      for (const defender of possibleTargets) {
+        if (defender.team === elephant.team) continue;
+        const defenderRegiment = regimentById.get(defender.regimentId);
+        if (!defenderRegiment) continue;
+        const contactRadius =
+          (elephantDefinition.collisionRadius +
+            UNITS[defenderRegiment.type].collisionRadius) *
+          1.05;
+        const contactDistance = sweptRelativeDistance(
+          { x: elephant.previousX, y: elephant.previousY },
+          elephant,
+          { x: defender.previousX, y: defender.previousY },
+          defender,
+        );
+        if (contactDistance > contactRadius) continue;
+
+        const contactKey = `${elephant.id}:${defender.id}`;
+        currentContacts.add(contactKey);
+        if (this.elephantTrampleContacts.has(contactKey)) continue;
+
+        const damage =
+          damageAfterArmor(
+            WAR_ELEPHANT_TRAMPLE_DAMAGE *
+              elephantRegiment.statMultiplier *
+              fatigueCombatMultiplier(elephant),
+            UNITS[defenderRegiment.type].armor * defenderRegiment.statMultiplier,
+            elephantDefinition.armorPierce *
+              elephantRegiment.statMultiplier *
+              0.35,
+          ) * this.elevationDamageMultiplier(elephantRegiment, defenderRegiment);
+        elephant.attackPulse = 1;
+        elephant.attackAttempts += 1;
+        elephant.lastAttackAt = this.elapsed;
+        this.applyDamage(
+          defenderRegiment,
+          defender,
+          damage,
+          elephantRegiment,
+          elephant,
+          angleTo(elephant, defender),
+          "charge",
+        );
+      }
+    }
+
+    this.elephantTrampleContacts = currentContacts;
   }
 
   private resolveChargeContacts() {
@@ -4540,6 +8103,7 @@ export class BattleEngine {
   }
 
   private recenterFormation(regiment: Regiment, dt: number) {
+    if (regiment.type === "strategist") return;
     const living = this.survivingSoldiers(regiment);
     if (living.length < 2 || regiment.withdrawn) return;
     const actualCenter = living.reduce(
@@ -4751,10 +8315,46 @@ export class BattleEngine {
       enemyKills: this.regiments
         .filter((regiment) => regiment.team === "enemy")
         .reduce((sum, regiment) => sum + regiment.kills, 0),
+      events: this.battleEvents.map((event) => ({ ...event })),
       regiments: this.regiments.map((regiment) => {
         const survivors = regiment.soldiers.filter(
           (soldier) => soldier.alive,
         ).length;
+        const damageTargets = Object.entries(regiment.damageByTarget)
+          .map(([regimentId, damage]) => {
+            const target = this.regiments.find(
+              (candidate) => candidate.id === regimentId,
+            );
+            if (!target) return undefined;
+            return {
+              regimentId,
+              team: target.team,
+              type: target.type,
+              damage: Math.round(damage),
+              kills: regiment.killsByTarget[regimentId] ?? 0,
+            };
+          })
+          .filter(
+            (target): target is RegimentInteractionResult => Boolean(target),
+          )
+          .sort((first, second) => second.damage - first.damage);
+        const lossSources = Object.entries(regiment.lossesBySource)
+          .map(([regimentId, kills]) => {
+            const source = this.regiments.find(
+              (candidate) => candidate.id === regimentId,
+            );
+            if (!source) return undefined;
+            return {
+              regimentId,
+              team: source.team,
+              type: source.type,
+              kills,
+            };
+          })
+          .filter(
+            (source): source is RegimentLossSource => Boolean(source),
+          )
+          .sort((first, second) => second.kills - first.kills);
         return {
           id: regiment.id,
           team: regiment.team,
@@ -4775,6 +8375,82 @@ export class BattleEngine {
             (sum, soldier) => sum + soldier.shotsFired,
             0,
           ),
+          damageTargets,
+          lossSources,
+          warDrumEffect:
+            regiment.type === "warDrum"
+              ? {
+                  coveredSoldierSeconds:
+                    Math.round(
+                      regiment.warDrumCoveredSoldierSeconds * 10,
+                    ) / 10,
+                  averageCoveredSoldiers:
+                    Math.round(
+                      (regiment.warDrumCoveredSoldierSeconds /
+                        Math.max(0.1, this.elapsed)) *
+                        10,
+                    ) / 10,
+                  peakCoveredSoldiers:
+                    regiment.warDrumPeakCoveredSoldiers,
+                  supportedRegiments: Object.keys(
+                    regiment.warDrumSupportedRegimentIds,
+                  ).length,
+                  accuracyHits: regiment.warDrumAccuracyHits,
+                  accuracyDamage:
+                    Math.round(regiment.warDrumAccuracyDamage),
+                  accuracyKills: regiment.warDrumAccuracyKills,
+                  staminaRestored:
+                    Math.round(regiment.warDrumStaminaRestored * 10) /
+                    10,
+                  moralePreserved:
+                    Math.round(regiment.warDrumMoralePreserved * 10) /
+                    10,
+                  rallies: regiment.skillUses,
+                }
+              : undefined,
+          strategistEffect:
+            regiment.type === "strategist"
+              ? {
+                  ordersIssued: regiment.strategistOrdersIssued,
+                  formationChanges:
+                    regiment.strategistFormationChanges,
+                  commandedRegiments: Object.keys(
+                    regiment.strategistCommandedRegimentIds,
+                  ).length,
+                  commandSeconds:
+                    Math.round(regiment.strategistCommandSeconds * 10) /
+                    10,
+                  estimatedBenefit:
+                    Math.round(regiment.strategistEstimatedBenefit * 10) /
+                    10,
+                  estimatedRisk:
+                    Math.round(regiment.strategistEstimatedRisk * 10) /
+                    10,
+                  rejectedDecisions:
+                    regiment.strategistRejectedDecisions,
+                  lastRejectedReason:
+                    regiment.strategistLastRejectedReason,
+                  flankOrders: regiment.strategistFlanksOrdered,
+                  flankCompletions: regiment.strategistFlanksCompleted,
+                  rearHits: regiment.strategistRearHits,
+                  focusFireHits: regiment.strategistFocusFireHits,
+                  focusFireMoralePressure:
+                    Math.round(
+                      regiment.strategistFocusFireMoralePressure * 10,
+                    ) / 10,
+                  meleeMoralePressure:
+                    Math.round(
+                      regiment.strategistMeleeMoralePressure * 10,
+                    ) / 10,
+                  moralePressure:
+                    Math.round(regiment.strategistMoralePressure * 10) /
+                    10,
+                  routedRegiments:
+                    regiment.strategistRoutedRegiments,
+                  pursuitOrders: regiment.strategistPursuitOrders,
+                  pursuitKills: regiment.strategistPursuitKills,
+                }
+              : undefined,
         };
       }),
     });
@@ -4886,7 +8562,7 @@ export class BattleEngine {
       skillActive;
     const effectiveMeleeDamage =
       (upgradedStat(regiment.item, "damage", definition.meleeDamage) *
-        regiment.statMultiplier +
+          regiment.statMultiplier +
         WAR_DRUM_DAMAGE_BONUS * supportCoverage) *
       combatFatigue;
     const effectiveRangedDamage =
@@ -4898,7 +8574,7 @@ export class BattleEngine {
       combatFatigue;
     const effectiveArmorPierce =
       definition.armorPierce *
-      regiment.statMultiplier *
+        regiment.statMultiplier *
         (armorPierceSkillActive ? 1.5 : 1) +
       WAR_DRUM_ARMOR_PIERCE_BONUS * supportCoverage;
     const displayedRelativeSpeed = target
@@ -4953,6 +8629,7 @@ export class BattleEngine {
       orderedTarget:
         Boolean(regiment.orderedTargetId) &&
         regiment.orderedTargetId === regiment.targetId,
+      orderSource: regiment.orderSource,
       commanderAlive: living.some((soldier) => soldier.isCommander),
       guardCount: living.filter((soldier) => !soldier.isCommander).length,
       terrainName: terrain.name,
@@ -4971,10 +8648,13 @@ export class BattleEngine {
         regiment.type,
         regiment.formation,
       ),
-      impactDamage: calculatedChargeDamage(
-        regiment.type,
-        displayedRelativeSpeed,
-      ),
+      impactDamage:
+        regiment.type === "strategist"
+          ? 0
+          : calculatedChargeDamage(
+              regiment.type,
+              displayedRelativeSpeed,
+            ),
       effectiveStability:
         calculatedStability(
           regiment.type,
@@ -4982,7 +8662,8 @@ export class BattleEngine {
           regiment.brace,
           displayedSupport,
           regiment.formation,
-        ) * regiment.statMultiplier,
+        ) *
+        regiment.statMultiplier,
       rallyProtectionRemaining: Math.max(
         0,
         regiment.rallyProtectionUntil - this.elapsed,
@@ -5022,12 +8703,20 @@ export class BattleEngine {
     attacker.moveOrderArrived = false;
     attacker.orderedTargetId = target.id;
     attacker.targetId = target.id;
+    attacker.orderSource = "player";
+    this.clearStrategistCommand(attacker);
+    attacker.playerOrderCompletedAt = -1;
+    attacker.pendingStrategistTakeover = false;
     attacker.path = [];
     return true;
   }
 
   private nearestWalkableOrderPoint(regiment: Regiment, point: Point) {
     const radius = UNITS[regiment.type].collisionRadius;
+    return this.nearestWalkablePoint(point, radius);
+  }
+
+  private nearestWalkablePoint(point: Point, radius: number) {
     const center = {
       x: clamp(point.x, radius + 4, WORLD_WIDTH - radius - 4),
       y: clamp(point.y, radius + 4, WORLD_HEIGHT - radius - 4),
@@ -5070,7 +8759,8 @@ export class BattleEngine {
       regiment.withdrawn ||
       !this.survivingSoldiers(regiment).length ||
       regiment.mode === "溃逃" ||
-      regiment.mode === "败退"
+      regiment.mode === "败退" ||
+      regiment.type === "ballista"
     ) {
       return false;
     }
@@ -5080,6 +8770,10 @@ export class BattleEngine {
     regiment.moveOrderArrived = false;
     regiment.orderedTargetId = undefined;
     regiment.targetId = undefined;
+    regiment.orderSource = "player";
+    this.clearStrategistCommand(regiment);
+    regiment.playerOrderCompletedAt = -1;
+    regiment.pendingStrategistTakeover = false;
     regiment.chargeResolved = false;
     regiment.chargeParticipantIds = [];
     regiment.breakthroughUntil = 0;
@@ -5106,6 +8800,7 @@ export class BattleEngine {
     if (
       !regiment ||
       (this.phase === "battle" && regiment.team !== "player") ||
+      (this.phase === "battle" && regiment.type === "ballista") ||
       !formationAllowed(regiment.type, formation)
     ) {
       return false;
@@ -5176,6 +8871,8 @@ export class BattleEngine {
       soldier.path = [];
       soldier.stuckTime = 0;
     }
+    regiment.playerFormationControlUntil =
+      this.elapsed + STRATEGIST_COMMAND_DELAY;
     return true;
   }
 

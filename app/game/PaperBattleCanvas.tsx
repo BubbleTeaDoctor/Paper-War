@@ -5,6 +5,7 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
@@ -22,6 +23,7 @@ import {
   BattleEngine,
   formationSlotPosition,
   rotationHandlePosition,
+  type BattleEvent,
   type BattleOverview,
   type BattleResult,
   type FormationKey,
@@ -32,6 +34,7 @@ import {
   consumeBattlefieldGesture,
   isCameraPointerButton,
   shouldDeselectRegimentOnTap,
+  BattlefieldTouchGesture,
 } from "./battlefieldInput";
 import { assetPath } from "./assets";
 import { terrainFeatures, terrainShapeBounds } from "./terrain";
@@ -43,6 +46,7 @@ export interface BattleCanvasHandle {
   togglePause: () => boolean;
   setSpeed: (speed: number) => void;
   zoomBy: (factor: number) => void;
+  resetCamera: () => void;
   toggleInspect: () => boolean;
   setFormation: (formation: FormationKey) => boolean;
   getEngine: () => BattleEngine | undefined;
@@ -58,7 +62,9 @@ interface Props {
   enemyStatMultiplier?: number;
   onSelection: (selection?: SelectionView) => void;
   onOverview: (overview: BattleOverview) => void;
+  onEvents: (events: BattleEvent[]) => void;
   onEnd: (result: BattleResult) => void;
+  onAssetsReady: (ready: boolean) => void;
 }
 
 interface CameraState {
@@ -74,8 +80,16 @@ const MOBILE_INITIAL_CAMERA_ZOOM = 1.6;
 function loadImage(source: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = reject;
+    const timeout = window.setTimeout(() => finish(new Error(`Image load timed out: ${source}`)), 20000);
+    const finish = (error?: Error) => {
+      window.clearTimeout(timeout);
+      image.onload = null;
+      image.onerror = null;
+      if (error) reject(error);
+      else resolve(image);
+    };
+    image.onload = () => finish();
+    image.onerror = () => finish(new Error(`Image load failed: ${source}`));
     image.src = source;
   });
 }
@@ -108,7 +122,9 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       enemyStatMultiplier,
       onSelection,
       onOverview,
+      onEvents,
       onEnd,
+      onAssetsReady,
     },
     forwardedRef,
   ) {
@@ -120,6 +136,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       zoom: 1,
     });
     const imagesRef = useRef<Record<string, HTMLImageElement>>({});
+    const [assetFailures, setAssetFailures] = useState<string[]>([]);
+    const [assetAttempt, setAssetAttempt] = useState(0);
     const draggingRef = useRef<
       | {
           type:
@@ -135,11 +153,12 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           startX?: number;
           startY?: number;
           moved?: boolean;
+          wasSelected?: boolean;
         }
       | undefined
     >(undefined);
     const keysRef = useRef(new Set<string>());
-    const callbacksRef = useRef({ onSelection, onOverview, onEnd });
+    const callbacksRef = useRef({ onSelection, onOverview, onEvents, onEnd, onAssetsReady });
     const scenarioRef = useRef({
       mapKey,
       playerArmy,
@@ -148,7 +167,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       allowEnemyDeployment,
       enemyStatMultiplier,
     });
-    callbacksRef.current = { onSelection, onOverview, onEnd };
+    callbacksRef.current = { onSelection, onOverview, onEvents, onEnd, onAssetsReady };
     scenarioRef.current = {
       mapKey,
       playerArmy,
@@ -186,6 +205,9 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             MIN_CAMERA_ZOOM,
             Math.min(MAX_CAMERA_ZOOM, camera.zoom * factor),
           );
+        },
+        resetCamera() {
+          cameraRef.current = { x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2, zoom: 1 };
         },
         toggleInspect() {
           const engine = engineRef.current;
@@ -228,11 +250,18 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       };
       callbacksRef.current.onSelection(undefined);
       callbacksRef.current.onOverview(engine.getBattleOverview());
+      callbacksRef.current.onEvents([]);
+    }, [scenarioKey]);
 
+    useEffect(() => {
+      const scenario = scenarioRef.current;
       const sources = [
         ...new Set([
           MAPS[scenario.mapKey].image,
-          ...Object.values(UNITS).map((unit) => unit.image),
+          ...[...scenario.playerArmy, ...scenario.enemyArmy].flatMap(({ type }) => {
+            const unit = UNITS[type];
+            return [unit.image, unit.guardImage ?? UNITS[unit.baseType].image];
+          }),
           ...MAPS[scenario.mapKey].obstacles.map((obstacle) => obstacle.image),
           ...terrainFeatures(MAPS[scenario.mapKey]).flatMap((feature) =>
             feature.image ? [feature.image] : [],
@@ -242,22 +271,24 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         ]),
       ];
       let cancelled = false;
-      Promise.all(
+      callbacksRef.current.onAssetsReady(false);
+      Promise.allSettled(
         sources.map(async (source) => {
           const image = await loadImage(source);
+          if (!cancelled) imagesRef.current[source] = image;
           return [source, image] as const;
         }),
       )
         .then((entries) => {
-          if (!cancelled) imagesRef.current = Object.fromEntries(entries);
-        })
-        .catch(() => {
-          // The canvas still renders collision and state overlays if an image is unavailable.
+          if (cancelled) return;
+          const failures = sources.filter((_, index) => entries[index].status === "rejected");
+          setAssetFailures(failures);
+          callbacksRef.current.onAssetsReady(failures.length === 0);
         });
       return () => {
         cancelled = true;
       };
-    }, [scenarioKey]);
+    }, [scenarioKey, assetAttempt]);
 
     useEffect(() => {
       const canvas = canvasRef.current;
@@ -272,6 +303,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       let baseScale = 1;
       let resizeFrame = 0;
       let initialCameraZoomApplied = false;
+      const touchGesture = new BattlefieldTouchGesture();
 
       const applyResize = () => {
         const bounds = canvas.getBoundingClientRect();
@@ -565,8 +597,18 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           const projectileImage =
             projectile.kind === "javelin" ? javelin : arrow;
           if (projectileImage) {
-            const width = projectile.kind === "javelin" ? 34 : 26;
-            const height = projectile.kind === "javelin" ? 8 : 5;
+            const width =
+              projectile.kind === "javelin"
+                ? 34
+                : projectile.kind === "bolt"
+                  ? 48
+                  : 26;
+            const height =
+              projectile.kind === "javelin"
+                ? 8
+                : projectile.kind === "bolt"
+                  ? 7
+                  : 5;
             context.drawImage(
               projectileImage,
               -width / 2,
@@ -583,6 +625,56 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             context.stroke();
           }
           context.restore();
+        }
+      };
+
+      const drawLassos = (engine: BattleEngine) => {
+        for (const regiment of engine.regiments) {
+          if (
+            regiment.type !== "lassoCavalry" ||
+            regiment.withdrawn
+          ) {
+            continue;
+          }
+          for (const rider of regiment.soldiers) {
+            if (!rider.alive || rider.routed || !rider.lassoTargetSoldierId) {
+              continue;
+            }
+            const target = engine.soldiers.find(
+              (soldier) =>
+                soldier.id === rider.lassoTargetSoldierId && soldier.alive,
+            );
+            if (
+              !target ||
+              target.lassoedByRegimentId !== regiment.id ||
+              target.lassoedBySoldierId !== rider.id ||
+              target.lassoedUntil <= engine.elapsed
+            ) {
+              continue;
+            }
+            const middleX = (rider.x + target.x) / 2;
+            const middleY = (rider.y + target.y) / 2 - 12;
+            context.save();
+            context.beginPath();
+            context.moveTo(rider.x, rider.y);
+            context.quadraticCurveTo(middleX, middleY, target.x, target.y);
+            context.strokeStyle = "rgba(37, 27, 17, .88)";
+            context.lineWidth = 4;
+            context.stroke();
+            context.strokeStyle = "rgba(196, 142, 70, .96)";
+            context.lineWidth = 2;
+            context.stroke();
+            context.strokeStyle =
+              regiment.team === "player"
+                ? "rgba(36, 101, 172, .9)"
+                : "rgba(181, 66, 50, .9)";
+            context.lineWidth = 3;
+            context.setLineDash([6, 4]);
+            context.beginPath();
+            context.ellipse(target.x, target.y, 25, 17, 0, 0, Math.PI * 2);
+            context.stroke();
+            context.restore();
+          }
         }
       };
 
@@ -622,46 +714,60 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       };
 
       const drawDamageNumbers = (engine: BattleEngine) => {
-        const styles = {
-          melee: { label: "", color: "#b33b2f", size: 20 },
-          ranged: { label: "箭", color: "#28679f", size: 20 },
-          charge: { label: "冲锋", color: "#c36b16", size: 25 },
-          brace: { label: "反冲", color: "#77528f", size: 22 },
-        } as const;
-        for (const effect of engine.damageEffects) {
+        const compact = viewWidth <= 900;
+        const pixel = 1 / Math.max(0.01, baseScale * cameraRef.current.zoom);
+        const visible = engine.damageEffects
+          .filter(
+            (effect) =>
+              effect.kills > 0 || effect.damage >= 10,
+          )
+          .slice(compact ? -3 : -6);
+        for (const effect of visible) {
           const life = Math.max(0, effect.ttl / effect.maxTtl);
           const progress = 1 - life;
-          const style = styles[effect.kind];
-          const x = effect.x + ((effect.id % 5) - 2) * 7;
-          const y = effect.y - 30 - progress * 48;
-          const prefix = style.label ? `${style.label} ` : "";
-          const text = `${prefix}-${Math.max(1, Math.round(effect.damage))}${
-            effect.killed ? " 斩杀" : ""
+          const tactical =
+            effect.kind === "charge" || effect.kind === "brace";
+          const size = compact ? (tactical ? 17 : 14) : (tactical ? 28 : 22);
+          const x = effect.x + ((effect.id % 3) - 1) * 12 * pixel;
+          const y = effect.y - (38 + progress * 54) * pixel;
+          const damageSymbol =
+            effect.kind === "ranged"
+              ? "➶ "
+              : effect.kind === "charge"
+                ? "»» "
+                : effect.kind === "melee"
+                  ? "⚔ "
+                  : "";
+          const text = `${damageSymbol}−${Math.max(1, Math.round(effect.damage))}${
+            effect.kills ? ` · 击杀×${effect.kills}` : ""
           }`;
           context.save();
           context.globalAlpha = Math.min(1, life * 1.8);
-          context.font = `900 ${style.size + (effect.killed ? 2 : 0)}px "KaiTi", "STKaiti", serif`;
+          context.font = `900 ${(size + (effect.kills ? 3 : 0)) * pixel}px "KaiTi", "STKaiti", serif`;
           context.textAlign = "center";
           context.textBaseline = "middle";
           context.lineJoin = "round";
-          context.lineWidth = effect.kind === "charge" ? 6 : 5;
-          context.strokeStyle = "rgba(255, 247, 218, .92)";
+          context.lineWidth = (compact ? 3 : tactical ? 8 : 6) * pixel;
+          context.strokeStyle = "rgba(255, 248, 218, .98)";
           context.strokeText(text, x, y);
-          context.fillStyle = style.color;
+          context.fillStyle =
+            effect.sourceTeam === "player" ? "#1763b0" : "#b73529";
           context.fillText(text, x, y);
           context.restore();
         }
       };
 
       const drawBattleNotices = (engine: BattleEngine) => {
-        const visible = engine.notices.slice(-2);
+        const compact = viewWidth <= 900;
+        const landscape = compact && viewWidth > viewHeight;
+        const visible = engine.notices.slice(compact ? -1 : -2);
         for (let index = 0; index < visible.length; index += 1) {
           const notice = visible[index];
           const life = Math.max(0, notice.ttl / notice.maxTtl);
-          const width = Math.max(1, Math.min(520, viewWidth - 28));
-          const height = 42;
-          const x = (viewWidth - width) / 2;
-          const y = 18 + index * 48;
+          const width = Math.max(1, Math.min(compact ? 340 : 520, landscape ? viewWidth * 0.46 : viewWidth - 28));
+          const height = compact ? 32 : 50;
+          const x = landscape ? 12 : (viewWidth - width) / 2;
+          const y = compact && !landscape ? 64 : 18 + index * 54;
           context.save();
           context.globalAlpha = Math.min(1, life * 2.2);
           context.fillStyle = "rgba(255, 244, 194, .94)";
@@ -672,10 +778,10 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           context.fill();
           context.stroke();
           context.fillStyle = "#604316";
-          context.font = '900 19px "KaiTi", "STKaiti", serif';
+          context.font = `900 ${compact ? 14 : 22}px "KaiTi", "STKaiti", serif`;
           context.textAlign = "center";
           context.textBaseline = "middle";
-          context.fillText(notice.text, viewWidth / 2, y + height / 2);
+          context.fillText(notice.text, x + width / 2, y + height / 2, width - 16);
           context.restore();
         }
       };
@@ -694,8 +800,11 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
               regiment.skillActiveUntil - engine.elapsed,
             )} 秒`;
             color = "#9a5b13";
-          } else if (regiment.heroFrenzy) {
-            text = "主帅阵亡 · 亲卫狂暴！";
+          } else if (
+            regiment.heroFrenzy &&
+            regiment.frenzyNoticeUntil > engine.elapsed
+          ) {
+            text = "狂暴";
             color = "#a52f24";
           } else if (regiment.mode === "败退") {
             text = "全军败退！";
@@ -711,6 +820,21 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           } else if (regiment.mode === "重整") {
             text = "重整旗鼓";
             color = "#397245";
+          } else if (
+            regiment.orderSource === "strategist" &&
+            regiment.strategistCommandKind
+          ) {
+            text =
+              regiment.strategistCommandKind === "flank"
+                ? regiment.strategistCommandPhase === "moving"
+                  ? "军令 · 侧翼机动"
+                  : "军令 · 侧后突击"
+                : regiment.strategistCommandKind === "intercept"
+                  ? "军令 · 截击"
+                  : regiment.strategistCommandKind === "focusFire"
+                    ? "军令 · 集火"
+                    : "军令 · 协同推进";
+            color = "#6a4b19";
           } else if (moraleRatio <= 0.3) {
             text = "濒临溃败";
             color = "#a22f28";
@@ -786,15 +910,21 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           const imageSource =
             soldier.isCommander
               ? definition.image
-              : UNITS[definition.baseType].image;
+              : definition.guardImage ?? UNITS[definition.baseType].image;
           const image = imagesRef.current[imageSource];
           const cavalry =
             definition.baseType === "cavalry" ||
-            definition.baseType === "horseArcher";
+            definition.baseType === "horseArcher" ||
+            definition.baseType === "lassoCavalry";
           const elephant = definition.baseType === "warElephant";
+          const ballista = definition.baseType === "ballista";
           const commanderScale = soldier.isCommander ? 1.28 : 1;
-          const width = (elephant ? 64 : cavalry ? 35 : 22) * commanderScale;
-          const height = (elephant ? 72 : cavalry ? 43 : 36) * commanderScale;
+          const width =
+            (elephant ? 64 : ballista ? 34 : cavalry ? 35 : 22) *
+            commanderScale;
+          const height =
+            (elephant ? 72 : ballista ? 48 : cavalry ? 43 : 36) *
+            commanderScale;
           const selected = regiment.id === engine.selectedId;
           const teamColor = regiment.team === "player" ? "#2465ac" : "#b54232";
           const attackOffset =
@@ -1129,6 +1259,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           drawDeployment(engine);
           if (engine.inspect) drawTerrainInspection(engine, engine.map);
           drawProjectiles(engine);
+          drawLassos(engine);
           drawSoldiers(engine);
           drawStaminaBars(engine);
           drawImpacts(engine);
@@ -1140,6 +1271,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           if (timestamp - lastSelectionUpdate > 160) {
             callbacksRef.current.onSelection(engine.getSelection());
             callbacksRef.current.onOverview(engine.getBattleOverview());
+            callbacksRef.current.onEvents(engine.getBattleEvents());
             lastSelectionUpdate = timestamp;
           }
         }
@@ -1153,6 +1285,13 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           canvas.setPointerCapture(event.pointerId);
         } catch {
           // Older touch browsers can omit pointer capture while still sending events.
+        }
+        if (event.pointerType === "touch") {
+          consumeBattlefieldGesture(event);
+          if (touchGesture.start(event.pointerId, { x: event.clientX, y: event.clientY })) {
+            draggingRef.current = undefined;
+            return;
+          }
         }
         const point = worldFromClient(event.clientX, event.clientY);
         const selected = engine.regiments.find(
@@ -1205,7 +1344,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           selected &&
           (!selectableTeam || selected.team === selectableTeam) &&
           distance(point, rotationHandlePosition(selected)) <
-            28 / cameraRef.current.zoom
+            (event.pointerType === "touch" ? 22 / baseScale : 28) / cameraRef.current.zoom
         ) {
           draggingRef.current = {
             type: "rotate",
@@ -1269,12 +1408,31 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         draggingRef.current = {
           type: "formation",
           regiment,
+          wasSelected: selected?.id === regiment.id,
+          startX: event.clientX,
+          startY: event.clientY,
+          moved: false,
           lastX: event.clientX,
           lastY: event.clientY,
         };
       };
 
       const pointerMove = (event: PointerEvent) => {
+        if (event.pointerType === "touch") {
+          const pinch = touchGesture.move(event.pointerId, { x: event.clientX, y: event.clientY });
+          if (touchGesture.suppressAction) {
+            consumeBattlefieldGesture(event);
+            if (pinch) {
+              const anchor = worldFromClient(pinch.from.x, pinch.from.y);
+              const camera = cameraRef.current;
+              camera.zoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, camera.zoom * pinch.zoomFactor));
+              const shifted = worldFromClient(pinch.to.x, pinch.to.y);
+              camera.x = Math.max(0, Math.min(WORLD_WIDTH, camera.x + anchor.x - shifted.x));
+              camera.y = Math.max(0, Math.min(WORLD_HEIGHT, camera.y + anchor.y - shifted.y));
+            }
+            return;
+          }
+        }
         const engine = engineRef.current;
         const dragging = draggingRef.current;
         if (!engine || !dragging) return;
@@ -1307,6 +1465,10 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         }
         if (!dragging.regiment) return;
         if (dragging.type === "formation") {
+          if (event.pointerType === "touch" && !dragging.moved) {
+            dragging.moved = Math.hypot(event.clientX - dragging.startX!, event.clientY - dragging.startY!) >= 8;
+            if (!dragging.moved) return;
+          }
           engine.moveFormation(dragging.regiment, point);
         } else {
           engine.rotateFormation(
@@ -1318,7 +1480,19 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       };
 
       const pointerUp = (event: PointerEvent) => {
+        if (event.pointerType === "touch" && touchGesture.end(event.pointerId)) {
+          consumeBattlefieldGesture(event);
+          draggingRef.current = undefined;
+          return;
+        }
         const dragging = draggingRef.current;
+        if (event.pointerType === "touch" && event.type === "pointerup" && dragging?.type === "formation" && dragging.wasSelected && !dragging.moved) {
+          const engine = engineRef.current;
+          if (engine) {
+            engine.selectedId = undefined;
+            callbacksRef.current.onSelection(undefined);
+          }
+        }
         if (dragging?.type === "camera" || dragging?.type === "touch-camera") {
           consumeBattlefieldGesture(event);
         }
@@ -1407,17 +1581,24 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       const keyUp = (event: KeyboardEvent) => {
         keysRef.current.delete(event.key.toLowerCase());
       };
+      const clearGestures = () => {
+        touchGesture.reset();
+        draggingRef.current = undefined;
+        keysRef.current.clear();
+      };
 
       canvas.addEventListener("pointerdown", pointerDown);
       canvas.addEventListener("pointermove", pointerMove);
       canvas.addEventListener("pointerup", pointerUp);
       canvas.addEventListener("pointercancel", pointerUp);
+      canvas.addEventListener("lostpointercapture", pointerUp);
       canvas.addEventListener("wheel", wheel, { passive: false });
       canvas.addEventListener("mousedown", auxiliaryMouse);
       canvas.addEventListener("auxclick", auxiliaryMouse);
       canvas.addEventListener("contextmenu", contextMenu);
       window.addEventListener("keydown", keyDown);
       window.addEventListener("keyup", keyUp);
+      window.addEventListener("blur", clearGestures);
       frame = requestAnimationFrame(render);
 
       return () => {
@@ -1428,16 +1609,19 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         canvas.removeEventListener("pointermove", pointerMove);
         canvas.removeEventListener("pointerup", pointerUp);
         canvas.removeEventListener("pointercancel", pointerUp);
+        canvas.removeEventListener("lostpointercapture", pointerUp);
         canvas.removeEventListener("wheel", wheel);
         canvas.removeEventListener("mousedown", auxiliaryMouse);
         canvas.removeEventListener("auxclick", auxiliaryMouse);
         canvas.removeEventListener("contextmenu", contextMenu);
         window.removeEventListener("keydown", keyDown);
         window.removeEventListener("keyup", keyUp);
+        window.removeEventListener("blur", clearGestures);
       };
     }, [scenarioKey]);
 
     return (
+      <>
       <canvas
         ref={canvasRef}
         className="battle-canvas"
@@ -1447,6 +1631,12 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         }
         tabIndex={0}
       />
+      {assetFailures.length > 0 && <div className="battle-asset-error" role="alert">
+        <strong>有 {assetFailures.length} 张战场图片未能载入</strong>
+        <span>请检查网络后重试。</span>
+        <button className="paper-button" onClick={() => setAssetAttempt((attempt) => attempt + 1)}>重新载入图片</button>
+      </div>}
+      </>
     );
   },
 );

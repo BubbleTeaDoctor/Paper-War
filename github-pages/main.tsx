@@ -6,6 +6,7 @@ import { MAPS, UNITS } from "../app/game/data";
 
 for (const unit of Object.values(UNITS)) {
   unit.image = assetPath(unit.image);
+  if (unit.guardImage) unit.guardImage = assetPath(unit.guardImage);
 }
 
 for (const map of Object.values(MAPS)) {

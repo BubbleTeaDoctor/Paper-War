@@ -18,17 +18,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
-powershell.exe -NoProfile -Command "try { $response = Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/' -TimeoutSec 2; if ($response.StatusCode -eq 200) { exit 0 } } catch {}; exit 1"
-if not errorlevel 1 (
-    echo The game is already running. Opening it in your browser...
-    start "" "http://localhost:3000/"
-    exit /b 0
-)
-
 if not exist "node_modules\" (
     echo First launch: installing dependencies...
     call npm.cmd install
     if errorlevel 1 goto :failed
+)
+
+echo Updating the local game bundle from the current source...
+call npm.cmd run build:pages
+if errorlevel 1 goto :failed
+
+powershell.exe -NoProfile -Command "try { $response = Invoke-WebRequest -UseBasicParsing 'http://localhost:3000/' -TimeoutSec 2; if ($response.StatusCode -eq 200) { exit 0 } } catch {}; exit 1"
+if not errorlevel 1 (
+    echo The game is already running. Opening the updated version in your browser...
+    start "" "http://localhost:3000/"
+    exit /b 0
 )
 
 echo Starting the game at http://localhost:3000/
