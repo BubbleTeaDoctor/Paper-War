@@ -4677,7 +4677,7 @@ test("小镇满编主帅军团不会因部署失败留在障碍物内", () => {
 });
 
 test("新增三张地图拥有独立底图、地形路线与精确碰撞", () => {
-  assert.equal(Object.keys(MAPS).length, 8);
+  assert.equal(Object.keys(MAPS).length, 11);
   assert.equal(MAPS.pinePass.image, "/assets/maps/pine-pass.png");
   assert.equal(MAPS.doubleBridge.image, "/assets/maps/double-bridge.png");
   assert.equal(MAPS.ruinField.image, "/assets/maps/ruin-field.png");

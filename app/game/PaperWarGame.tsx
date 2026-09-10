@@ -1758,7 +1758,7 @@ export default function PaperWarGame() {
             </div>
             <div className="menu-features">
               <span>十一类基础兵种</span>
-              <span>八张地形图</span>
+              <span>{Object.keys(MAPS).length} 张地形图</span>
               <span>纯自动战斗</span>
               <span>实时弹道检视</span>
             </div>

@@ -2116,7 +2116,8 @@ button {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 900px),
+  (orientation: portrait) and (max-aspect-ratio: 3 / 4) {
   .menu-card {
     margin: 24px;
   }
@@ -2727,7 +2728,10 @@ button:focus-visible, summary:focus-visible, select:focus-visible {
 .formation-entry .formation-chip { width: 100%; height: 100%; padding-right: 48px; }
 .formation-remove { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: 0; color: var(--red); background: transparent; cursor: pointer; }
 
-@media (max-width: 900px) {
+/* High-resolution portrait capture viewports (for example 1080x1920) should
+   use the same single-column composition as narrow mobile screens. */
+@media (max-width: 900px),
+  (orientation: portrait) and (max-aspect-ratio: 3 / 4) {
   .game-shell { overflow-x: clip; }
   .menu-screen, .result-screen { min-height: 100svh; }
   .menu-card { width: calc(100% - 32px); margin: 20px 16px; padding: 28px 22px; transform: none; }
@@ -2868,6 +2872,61 @@ button:focus-visible, summary:focus-visible, select:focus-visible {
   .regiment-ledger__heading { align-items: flex-start; flex-direction: column; }
   .regiment-report__toggle { min-height: 44px; font-size: .8125rem; }
   .tactical-diagnostic p { font-size: .875rem; line-height: 1.65; }
+}
+
+/* Recording at 1080 CSS pixels needs readable text without enlarging controls. */
+@media (orientation: portrait) and (max-aspect-ratio: 3 / 4) {
+  .battle-title h1 { font-size: clamp(16px, 2.6vw, 28px); }
+  .battle-power__labels strong { font-size: clamp(16px, 2.8vw, 30px); }
+  .mobile-battle-events summary { font-size: clamp(18px, 3.4vw, 36px); line-height: 1.4; font-weight: 750; color: #392e20; overflow-wrap: anywhere; }
+  .battle-event-feed > header { flex-wrap: wrap; }
+  .battle-event-feed > header span,
+  .battle-event b, .battle-event > span { font-size: clamp(17px, 3.1vw, 34px); }
+  .battle-event-feed > header small, .battle-event-feed > p,
+  .battle-event small, .battle-event time { font-size: clamp(15px, 2.6vw, 28px); }
+  .battle-event { grid-template-columns: max-content minmax(0, 1fr); gap: 10px; }
+  .battle-event time { white-space: nowrap; }
+  .battle-event b, .battle-event small { overflow-wrap: anywhere; }
+  .battle-event-feed > div { max-height: min(36dvh, 440px); }
+  .selection-title h3 { font-size: clamp(16px, 2.6vw, 28px); }
+  .selection-title p, .selection-panel > .meter-row label,
+  .selection-details, .camera-hint span { font-size: clamp(14px, 2.2vw, 24px); }
+  .selection-title { grid-template-columns: 36px minmax(0, 1fr); }
+  .battle-title h1 { overflow: hidden; text-overflow: ellipsis; }
+  .battle-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+}
+
+@media (orientation: portrait) {
+  .result-screen {
+    --report-text: clamp(16px, 3vw, 32px);
+    --report-small: clamp(14px, 2.6vw, 28px);
+    --report-title: clamp(20px, 3.8vw, 40px);
+  }
+  .result-screen .tactical-diagnostics { display: none; }
+  .result-screen .result-heading > span,
+  .result-screen .eyebrow,
+  .result-screen .stat-pill small,
+  .result-screen .regiment-ledger__heading > span,
+  .result-screen .regiment-result-unit small,
+  .result-screen .regiment-report__summary-stats small,
+  .result-screen .regiment-report__timeline small { font-size: var(--report-small); line-height: 1.5; }
+  .result-screen .stat-pill strong,
+  .result-screen .regiment-report__summary-stats b { font-size: clamp(20px, 3.4vw, 36px); }
+  .result-screen .regiment-ledger__heading h2 { font-size: var(--report-title); }
+  .result-screen .regiment-result-unit b,
+  .result-screen .regiment-report h4,
+  .result-screen .regiment-report__toggle,
+  .result-screen .regiment-report__spotlight,
+  .result-screen .regiment-report__metrics span,
+  .result-screen .regiment-report__columns p,
+  .result-screen .regiment-report__timeline p { font-size: var(--report-text); line-height: 1.5; overflow-wrap: anywhere; }
+  .result-screen .regiment-report > summary { gap: 12px; padding: 16px 12px; }
+  .result-screen .regiment-report__summary-stats span { min-width: 0; }
+  .result-screen .regiment-report__metrics span,
+  .result-screen .regiment-report__columns p { flex-wrap: wrap; gap: 4px 12px; }
+  .result-screen .regiment-report__columns { grid-template-columns: minmax(0, 1fr); }
+  .result-screen .regiment-report__timeline time { flex-shrink: 0; }
+  .result-screen .regiment-report__timeline p > span { min-width: 0; }
 }
 
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 540px) {

@@ -25,7 +25,10 @@ export type MapKey =
   | "doubleBridge"
   | "ruinField"
   | "openPlain"
-  | "reedMarsh";
+  | "reedMarsh"
+  | "portraitPlain"
+  | "portraitHill"
+  | "portraitArena";
 export type UpgradeKey = "damage" | "health" | "morale" | "speed";
 
 export interface HeroSkillDefinition {
@@ -135,6 +138,10 @@ export interface MapObstacle extends Rect {
 }
 
 export interface MapDefinition {
+  width?: number;
+  height?: number;
+  /** Initial/full-view composition; terrain outside this frame remains playable. */
+  cameraFrame?: Rect;
   key: MapKey;
   name: string;
   subtitle: string;
@@ -1069,6 +1076,49 @@ const deployment = {
 };
 
 export const MAPS: Record<MapKey, MapDefinition> = {
+  portraitArena: {
+    key: "portraitArena",
+    name: "竖屏 · 方寸竞技场",
+    subtitle: "小型封闭场地，上下交锋，四周不可越界",
+    image: "/assets/terrain/open-plain-v3.png",
+    width: 480,
+    height: 780,
+    cameraFrame: { x: -20, y: -20, width: 520, height: 820 },
+    playerDeployment: { x: 24, y: 434, width: 432, height: 322 },
+    enemyDeployment: { x: 24, y: 24, width: 432, height: 322 },
+    obstacles: [
+      { name: "西侧矮栏", kind: "fence", collisionShape: "rect", blocksProjectiles: false,
+        image: "/assets/obstacles/village-props.png", x: 108, y: 379, width: 68, height: 22,
+        sprite: { x: 381, y: 700, width: 407, height: 171 } },
+      { name: "东侧矮栏", kind: "fence", collisionShape: "rect", blocksProjectiles: false,
+        image: "/assets/obstacles/village-props.png", x: 304, y: 379, width: 68, height: 22,
+        sprite: { x: 381, y: 700, width: 407, height: 171 } },
+    ],
+    notes: ["480 × 780 的真实竖向场地，四周为不可越界边界", "两道矮栏阻挡移动但不挡箭，中间及两侧均可通行", "推荐每方 4–8 个军团；默认全场视野覆盖战场，手动放大后显示局部"],
+  },
+  portraitPlain: {
+    key: "portraitPlain",
+    name: "竖屏 · 长野对阵",
+    subtitle: "上下纵深布阵，中央接战，两翼可迂回",
+    image: "/assets/terrain/open-plain-v3.png",
+    cameraFrame: scaledRect(580, 100, 440, 700),
+    playerDeployment: scaledRect(620, 540, 360, 240),
+    enemyDeployment: scaledRect(620, 120, 360, 240),
+    obstacles: [],
+    notes: ["为竖屏安排上下布阵与默认取景", "每方建议 4–8 个军团，大军可使用纵深阵型", "两翼仍可通行，必要时平移或缩小视野"],
+  },
+  portraitHill: {
+    key: "portraitHill",
+    name: "竖屏 · 中丘争夺",
+    subtitle: "沿纵向争夺中央高地，弓兵与步兵协同推进",
+    image: "/assets/maps/hill.webp",
+    cameraFrame: scaledRect(580, 100, 440, 700),
+    playerDeployment: scaledRect(620, 540, 360, 240),
+    enemyDeployment: scaledRect(620, 120, 360, 240),
+    obstacles: [],
+    hill: scaledEllipse(800, 450, 270, 145),
+    notes: ["为竖屏集中布阵，中央丘陵提供交战焦点", "高地弓兵射程 +30%", "两翼可绕行；每方建议 4–8 个军团"],
+  },
   hill: {
     key: "hill",
     name: "纸丘阵地",

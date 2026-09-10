@@ -755,19 +755,21 @@ export function findPath(
   destination: Point,
   radius = 0,
 ) {
+  const worldWidth = map.width ?? WORLD_WIDTH;
+  const worldHeight = map.height ?? WORLD_HEIGHT;
   if (segmentIsWalkable(map, start, destination, radius)) {
     return [{ ...destination }];
   }
 
   const cellSize = 42;
   const columns =
-    Math.floor((WORLD_WIDTH - radius * 2) / cellSize) + 1;
+    Math.floor((worldWidth - radius * 2) / cellSize) + 1;
   const rows =
-    Math.floor((WORLD_HEIGHT - radius * 2) / cellSize) + 1;
+    Math.floor((worldHeight - radius * 2) / cellSize) + 1;
   const keyFor = (column: number, row: number) => `${column},${row}`;
   const pointFor = (column: number, row: number): Point => ({
-    x: clamp(radius + column * cellSize, radius, WORLD_WIDTH - radius),
-    y: clamp(radius + row * cellSize, radius, WORLD_HEIGHT - radius),
+    x: clamp(radius + column * cellSize, radius, worldWidth - radius),
+    y: clamp(radius + row * cellSize, radius, worldHeight - radius),
   });
   const walkableCache = new Map<string, boolean>();
   const nodeIsWalkable = (column: number, row: number) => {
@@ -1064,9 +1066,9 @@ export function isPointWalkable(
 ) {
   if (
     point.x < radius ||
-    point.x > WORLD_WIDTH - radius ||
+    point.x > (map.width ?? WORLD_WIDTH) - radius ||
     point.y < radius ||
-    point.y > WORLD_HEIGHT - radius
+    point.y > (map.height ?? WORLD_HEIGHT) - radius
   ) {
     return false;
   }
@@ -1394,7 +1396,7 @@ function arrangeDeployment(
       soldier.x = found!.slots[index].x;
       soldier.y = found!.slots[index].y;
     });
-    regiment.routeLane = routeLaneFor(regiment);
+    regiment.routeLane = map.width === undefined ? routeLaneFor(regiment) : regiment.x;
     placed.push(found.bounds);
   }
 }
@@ -1693,6 +1695,7 @@ export class BattleEngine {
         options.enemyStatMultiplier ?? 1,
       ),
     ];
+    this.enforceMapBoundary();
   }
 
   get soldiers() {
@@ -1876,12 +1879,29 @@ export class BattleEngine {
     this.resolveElephantTrampleContacts();
     this.resolveChargeContacts();
     this.resolveSoldierCollisions();
+    this.enforceMapBoundary();
     for (const regiment of this.regiments) {
       this.recenterFormation(regiment, dt);
     }
     this.updateProjectiles(dt);
     this.updateMorale(dt);
     this.checkEnd();
+  }
+
+  /** Also catches displacement from knockback, towing, and collision resolution. */
+  private enforceMapBoundary() {
+    if (this.map.width === undefined && this.map.height === undefined) return;
+    for (const regiment of this.regiments) {
+      const radius = UNITS[regiment.type].collisionRadius + 2;
+      for (const soldier of regiment.soldiers) {
+        const x = clamp(soldier.x, radius, (this.map.width ?? WORLD_WIDTH) - radius);
+        const y = clamp(soldier.y, radius, (this.map.height ?? WORLD_HEIGHT) - radius);
+        if (x !== soldier.x) soldier.velocityX = 0;
+        if (y !== soldier.y) soldier.velocityY = 0;
+        soldier.x = x;
+        soldier.y = y;
+      }
+    }
   }
 
   private updateStamina(regiment: Regiment, dt: number) {
@@ -3989,9 +4009,9 @@ export class BattleEngine {
     );
     const exit = {
       x: regiment.shattered
-        ? clamp(regiment.x, 50, WORLD_WIDTH - 50)
-        : clamp(regiment.routeLane, 50, WORLD_WIDTH - 50),
-      y: regiment.team === "player" ? WORLD_HEIGHT - 44 : 44,
+        ? clamp(regiment.x, 50, (this.map.width ?? WORLD_WIDTH) - 50)
+        : clamp(regiment.routeLane, 50, (this.map.width ?? WORLD_WIDTH) - 50),
+      y: regiment.team === "player" ? (this.map.height ?? WORLD_HEIGHT) - 44 : 44,
     };
     this.moveRegiment(regiment, exit, dt, ROUT_SPEED_MULTIPLIER);
     this.moveRoutingSoldiers(regiment, survivors, dt);
@@ -4354,12 +4374,12 @@ export class BattleEngine {
       x: clamp(
         regiment.x + Math.cos(angle) * amount,
         radius + 4,
-        WORLD_WIDTH - radius - 4,
+        (this.map.width ?? WORLD_WIDTH) - radius - 4,
       ),
       y: clamp(
         regiment.y + Math.sin(angle) * amount,
         radius + 4,
-        WORLD_HEIGHT - radius - 4,
+        (this.map.height ?? WORLD_HEIGHT) - radius - 4,
       ),
     }));
     return (
@@ -4617,12 +4637,12 @@ export class BattleEngine {
         x: clamp(
           point.x,
           UNITS.warDrum.collisionRadius + 4,
-          WORLD_WIDTH - UNITS.warDrum.collisionRadius - 4,
+          (this.map.width ?? WORLD_WIDTH) - UNITS.warDrum.collisionRadius - 4,
         ),
         y: clamp(
           point.y,
           UNITS.warDrum.collisionRadius + 4,
-          WORLD_HEIGHT - UNITS.warDrum.collisionRadius - 4,
+          (this.map.height ?? WORLD_HEIGHT) - UNITS.warDrum.collisionRadius - 4,
         ),
       });
     };
@@ -4972,14 +4992,14 @@ export class BattleEngine {
               Math.cos(tangentAngle) * 220 +
               Math.cos(radialAngle) * radialCorrection,
             definition.collisionRadius + 4,
-            WORLD_WIDTH - definition.collisionRadius - 4,
+            (this.map.width ?? WORLD_WIDTH) - definition.collisionRadius - 4,
           ),
           y: clamp(
             regiment.y +
               Math.sin(tangentAngle) * 220 +
               Math.sin(radialAngle) * radialCorrection,
             definition.collisionRadius + 4,
-            WORLD_HEIGHT - definition.collisionRadius - 4,
+            (this.map.height ?? WORLD_HEIGHT) - definition.collisionRadius - 4,
           ),
         };
       };
@@ -5305,12 +5325,12 @@ export class BattleEngine {
       x: clamp(
         rider.x + Math.cos(angle) * LASSO_RETREAT_DISTANCE,
         radius + 4,
-        WORLD_WIDTH - radius - 4,
+        (this.map.width ?? WORLD_WIDTH) - radius - 4,
       ),
       y: clamp(
         rider.y + Math.sin(angle) * LASSO_RETREAT_DISTANCE,
         radius + 4,
-        WORLD_HEIGHT - radius - 4,
+        (this.map.height ?? WORLD_HEIGHT) - radius - 4,
       ),
     }));
     return (
@@ -5759,12 +5779,12 @@ export class BattleEngine {
         x: clamp(
           targetPoint.x + Math.cos(throughAngle) * 155,
           cavalryDefinition.collisionRadius + 4,
-          WORLD_WIDTH - cavalryDefinition.collisionRadius - 4,
+          (this.map.width ?? WORLD_WIDTH) - cavalryDefinition.collisionRadius - 4,
         ),
         y: clamp(
           targetPoint.y + Math.sin(throughAngle) * 155,
           cavalryDefinition.collisionRadius + 4,
-          WORLD_HEIGHT - cavalryDefinition.collisionRadius - 4,
+          (this.map.height ?? WORLD_HEIGHT) - cavalryDefinition.collisionRadius - 4,
         ),
       };
       regiment.mode = "接战";
@@ -6028,12 +6048,12 @@ export class BattleEngine {
           x: clamp(
             commander.x + Math.cos(preferredAngle + offset) * guardDistance,
             radius,
-            WORLD_WIDTH - radius,
+            (this.map.width ?? WORLD_WIDTH) - radius,
           ),
           y: clamp(
             commander.y + Math.sin(preferredAngle + offset) * guardDistance,
             radius,
-            WORLD_HEIGHT - radius,
+            (this.map.height ?? WORLD_HEIGHT) - radius,
           ),
         })),
       )
@@ -7125,12 +7145,12 @@ export class BattleEngine {
           x: clamp(
             defender.x + Math.cos(impactAngle + offset) * 210,
             radius + 4,
-            WORLD_WIDTH - radius - 4,
+            (this.map.width ?? WORLD_WIDTH) - radius - 4,
           ),
           y: clamp(
             defender.y + Math.sin(impactAngle + offset) * 210,
             radius + 4,
-            WORLD_HEIGHT - radius - 4,
+            (this.map.height ?? WORLD_HEIGHT) - radius - 4,
           ),
         }))
         .find((point) => isPointWalkable(this.map, point, radius));
@@ -8718,8 +8738,8 @@ export class BattleEngine {
 
   private nearestWalkablePoint(point: Point, radius: number) {
     const center = {
-      x: clamp(point.x, radius + 4, WORLD_WIDTH - radius - 4),
-      y: clamp(point.y, radius + 4, WORLD_HEIGHT - radius - 4),
+      x: clamp(point.x, radius + 4, (this.map.width ?? WORLD_WIDTH) - radius - 4),
+      y: clamp(point.y, radius + 4, (this.map.height ?? WORLD_HEIGHT) - radius - 4),
     };
     if (isPointWalkable(this.map, center, radius)) return center;
     for (let ring = 24; ring <= 240; ring += 24) {
@@ -8729,12 +8749,12 @@ export class BattleEngine {
           x: clamp(
             center.x + Math.cos(angle) * ring,
             radius + 4,
-            WORLD_WIDTH - radius - 4,
+            (this.map.width ?? WORLD_WIDTH) - radius - 4,
           ),
           y: clamp(
             center.y + Math.sin(angle) * ring,
             radius + 4,
-            WORLD_HEIGHT - radius - 4,
+            (this.map.height ?? WORLD_HEIGHT) - radius - 4,
           ),
         };
       })
@@ -8914,12 +8934,12 @@ export class BattleEngine {
       x: clamp(
         center.x - obstacle.width / 2,
         0,
-        WORLD_WIDTH - obstacle.width,
+        (this.map.width ?? WORLD_WIDTH) - obstacle.width,
       ),
       y: clamp(
         center.y - obstacle.height / 2,
         0,
-        WORLD_HEIGHT - obstacle.height,
+        (this.map.height ?? WORLD_HEIGHT) - obstacle.height,
       ),
     };
     if (

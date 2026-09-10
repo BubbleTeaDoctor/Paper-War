@@ -74,7 +74,7 @@ interface CameraState {
 }
 
 const MIN_CAMERA_ZOOM = 0.62;
-const MAX_CAMERA_ZOOM = 3.2;
+const MAX_CAMERA_ZOOM = 6;
 const MOBILE_INITIAL_CAMERA_ZOOM = 1.6;
 
 function loadImage(source: string) {
@@ -131,8 +131,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const engineRef = useRef<BattleEngine | undefined>(undefined);
     const cameraRef = useRef<CameraState>({
-      x: WORLD_WIDTH / 2,
-      y: WORLD_HEIGHT / 2,
+      x: (MAPS[mapKey].width ?? WORLD_WIDTH) / 2,
+      y: (MAPS[mapKey].height ?? WORLD_HEIGHT) / 2,
       zoom: 1,
     });
     const imagesRef = useRef<Record<string, HTMLImageElement>>({});
@@ -207,7 +207,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           );
         },
         resetCamera() {
-          cameraRef.current = { x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2, zoom: 1 };
+          cameraRef.current = { x: (MAPS[mapKey].width ?? WORLD_WIDTH) / 2, y: (MAPS[mapKey].height ?? WORLD_HEIGHT) / 2, zoom: 1 };
         },
         toggleInspect() {
           const engine = engineRef.current;
@@ -228,7 +228,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           return engineRef.current;
         },
       }),
-      [],
+      [mapKey],
     );
 
     useEffect(() => {
@@ -244,8 +244,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       });
       engineRef.current = engine;
       cameraRef.current = {
-        x: WORLD_WIDTH / 2,
-        y: WORLD_HEIGHT / 2,
+        x: (MAPS[mapKey].width ?? WORLD_WIDTH) / 2,
+        y: (MAPS[mapKey].height ?? WORLD_HEIGHT) / 2,
         zoom: 1,
       };
       callbacksRef.current.onSelection(undefined);
@@ -317,9 +317,11 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           canvas.height = nextHeight;
         }
         context.setTransform(density, 0, 0, density, 0, 0);
-        baseScale = Math.min(viewWidth / WORLD_WIDTH, viewHeight / WORLD_HEIGHT);
+        const frame = engineRef.current?.map.cameraFrame;
+        // Fit both axes so tall, narrow phones do not crop the outer regiments.
+        baseScale = Math.min(viewWidth / (frame?.width ?? (MAPS[mapKey].width ?? WORLD_WIDTH)), viewHeight / (frame?.height ?? (MAPS[mapKey].height ?? WORLD_HEIGHT)));
         if (!initialCameraZoomApplied) {
-          if (viewWidth <= 620) {
+          if (viewWidth <= 620 && !frame) {
             cameraRef.current.zoom = Math.max(
               cameraRef.current.zoom,
               MOBILE_INITIAL_CAMERA_ZOOM,
@@ -357,8 +359,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
         if (keys.has("s") || keys.has("arrowdown")) camera.y += speed;
         if (keys.has("a") || keys.has("arrowleft")) camera.x -= speed;
         if (keys.has("d") || keys.has("arrowright")) camera.x += speed;
-        camera.x = Math.max(0, Math.min(WORLD_WIDTH, camera.x));
-        camera.y = Math.max(0, Math.min(WORLD_HEIGHT, camera.y));
+        camera.x = Math.max(0, Math.min((MAPS[mapKey].width ?? WORLD_WIDTH), camera.x));
+        camera.y = Math.max(0, Math.min((MAPS[mapKey].height ?? WORLD_HEIGHT), camera.y));
       };
 
       const drawTerrainInspection = (
@@ -758,16 +760,23 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
       };
 
       const drawBattleNotices = (engine: BattleEngine) => {
-        const compact = viewWidth <= 900;
+        const portrait = viewHeight > viewWidth;
+        const compact = viewWidth <= 900 || portrait;
+        const textScale = portrait ? Math.max(1, Math.min(2, viewWidth / 540)) : 1;
         const landscape = compact && viewWidth > viewHeight;
+        const report = canvas.closest(".battle-layout")?.querySelector(".selection-panel--empty.selection-panel--has-events");
+        const reportBounds = report?.getBoundingClientRect();
+        const noticeTop = reportBounds && reportBounds.height > 0 && compact && !landscape
+          ? Math.max(18, reportBounds.bottom - canvas.getBoundingClientRect().top + 12)
+          : 18;
         const visible = engine.notices.slice(compact ? -1 : -2);
         for (let index = 0; index < visible.length; index += 1) {
           const notice = visible[index];
           const life = Math.max(0, notice.ttl / notice.maxTtl);
-          const width = Math.max(1, Math.min(compact ? 340 : 520, landscape ? viewWidth * 0.46 : viewWidth - 28));
-          const height = compact ? 32 : 50;
+          const width = Math.max(1, Math.min(compact ? 340 * textScale : 520, landscape ? viewWidth * 0.46 : viewWidth - 28));
+          const height = compact ? 36 * textScale : 50;
           const x = landscape ? 12 : (viewWidth - width) / 2;
-          const y = compact && !landscape ? 64 : 18 + index * 54;
+          const y = noticeTop + index * (height + 8);
           context.save();
           context.globalAlpha = Math.min(1, life * 2.2);
           context.fillStyle = "rgba(255, 244, 194, .94)";
@@ -778,7 +787,7 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           context.fill();
           context.stroke();
           context.fillStyle = "#604316";
-          context.font = `900 ${compact ? 14 : 22}px "KaiTi", "STKaiti", serif`;
+          context.font = `900 ${compact ? 16 * textScale : 22}px "KaiTi", "STKaiti", serif`;
           context.textAlign = "center";
           context.textBaseline = "middle";
           context.fillText(notice.text, x + width / 2, y + height / 2, width - 16);
@@ -918,7 +927,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             definition.baseType === "lassoCavalry";
           const elephant = definition.baseType === "warElephant";
           const ballista = definition.baseType === "ballista";
-          const commanderScale = soldier.isCommander ? 1.28 : 1;
+          // Presentation only: formation spacing and combat collision are unchanged.
+          const commanderScale = (soldier.isCommander ? 1.28 : 1) * (viewHeight > viewWidth ? 0.8 : 1);
           const width =
             (elephant ? 64 : ballista ? 34 : cavalry ? 35 : 22) *
             commanderScale;
@@ -1017,16 +1027,31 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
             );
             context.stroke();
           }
-          context.strokeStyle = teamColor;
-          context.lineWidth = 2.5;
-          drawRoundedRect(context, -width / 2, -height / 2, width, height, 3);
-          context.stroke();
           if (image) {
+            context.save();
+            context.shadowColor = teamColor;
+            context.shadowBlur = 1;
             context.drawImage(image, -width / 2, -height / 2, width, height);
+            context.restore();
           } else {
             context.fillStyle = "#f3ead1";
             context.fillRect(-width / 2, -height / 2, width, height);
           }
+          context.strokeStyle = "rgba(54, 40, 29, .72)";
+          context.lineWidth = Math.min(1, 1.5 / (baseScale * cameraRef.current.zoom));
+          drawRoundedRect(
+            context,
+            -width / 2 - 1,
+            -height / 2 - 1,
+            width + 2,
+            height + 2,
+            4,
+          );
+          context.stroke();
+          context.strokeStyle = teamColor;
+          context.lineWidth = Math.min(1.5, 2.5 / (baseScale * cameraRef.current.zoom));
+          drawRoundedRect(context, -width / 2, -height / 2, width, height, 3);
+          context.stroke();
           if (soldier.hitPulse > 0) {
             context.fillStyle = `rgba(188, 48, 38, ${soldier.hitPulse * 0.35})`;
             drawRoundedRect(context, -width / 2, -height / 2, width, height, 3);
@@ -1248,14 +1273,20 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           context.translate(-camera.x, -camera.y);
           const background = imagesRef.current[engine.map.image];
           if (background) {
-            context.drawImage(background, 0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+            context.drawImage(background, 0, 0, (MAPS[mapKey].width ?? WORLD_WIDTH), (MAPS[mapKey].height ?? WORLD_HEIGHT));
           } else {
             context.fillStyle = "#f3ead2";
-            context.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+            context.fillRect(0, 0, (MAPS[mapKey].width ?? WORLD_WIDTH), (MAPS[mapKey].height ?? WORLD_HEIGHT));
           }
           drawTerrainComponents(context, engine.map, imagesRef.current);
           drawTerrainCues(engine.map);
           drawMapObstacles(engine, engine.map);
+          if (engine.map.width !== undefined && engine.map.height !== undefined) {
+            // Field boundary indicator, matching the simulation's impassable edge.
+            context.strokeStyle = "#736044";
+            context.lineWidth = 3;
+            context.strokeRect(0, 0, engine.map.width, engine.map.height);
+          }
           drawDeployment(engine);
           if (engine.inspect) drawTerrainInspection(engine, engine.map);
           drawProjectiles(engine);
@@ -1427,8 +1458,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
               const camera = cameraRef.current;
               camera.zoom = Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, camera.zoom * pinch.zoomFactor));
               const shifted = worldFromClient(pinch.to.x, pinch.to.y);
-              camera.x = Math.max(0, Math.min(WORLD_WIDTH, camera.x + anchor.x - shifted.x));
-              camera.y = Math.max(0, Math.min(WORLD_HEIGHT, camera.y + anchor.y - shifted.y));
+              camera.x = Math.max(0, Math.min((MAPS[mapKey].width ?? WORLD_WIDTH), camera.x + anchor.x - shifted.x));
+              camera.y = Math.max(0, Math.min((MAPS[mapKey].height ?? WORLD_HEIGHT), camera.y + anchor.y - shifted.y));
             }
             return;
           }
@@ -1450,8 +1481,8 @@ export const PaperBattleCanvas = forwardRef<BattleCanvasHandle, Props>(
           const scale = baseScale * camera.zoom;
           camera.x -= (event.clientX - dragging.lastX) / scale;
           camera.y -= (event.clientY - dragging.lastY) / scale;
-          camera.x = Math.max(0, Math.min(WORLD_WIDTH, camera.x));
-          camera.y = Math.max(0, Math.min(WORLD_HEIGHT, camera.y));
+          camera.x = Math.max(0, Math.min((MAPS[mapKey].width ?? WORLD_WIDTH), camera.x));
+          camera.y = Math.max(0, Math.min((MAPS[mapKey].height ?? WORLD_HEIGHT), camera.y));
           dragging.lastX = event.clientX;
           dragging.lastY = event.clientY;
           return;
